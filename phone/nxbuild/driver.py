@@ -127,7 +127,11 @@ def _trace_steps(mod):
         if n not in ('files_under', 'reused', 'data_rows'): wrap(n)
 
 
-def build(game_dir, keys, shell_app, out_dir=None, log=None, extra=()):
+class ProfileDone(BaseException):
+    """raised once the survey and the provisional profile are written, for a game upstream has no profile for"""
+
+
+def build(game_dir, keys, shell_app, out_dir=None, log=None, extra=(), profile_only=False):
     repo = upstream()
     shim.install(log=log)
     os.environ['NXB_SHELL'] = str(shell_app) if shell_app else ''
@@ -141,6 +145,11 @@ def build(game_dir, keys, shell_app, out_dir=None, log=None, extra=()):
     _phone_checks(mod)
     _phone_shaders(mod)
     _trace_steps(mod)
+    if profile_only:
+        real = mod.write_profile
+        def write_profile(*a, **k):
+            real(*a, **k); raise ProfileDone()
+        mod.write_profile = write_profile
     argv = [str(game_dir), *(['-k', str(keys)] if keys else []), '--gpu', 'none', '--allow-other-metal', '--progress', 'json', *extra]
     if out_dir: argv += ['--work-dir', str(Path(out_dir) / 'build')]
     return mod.cli(argv)

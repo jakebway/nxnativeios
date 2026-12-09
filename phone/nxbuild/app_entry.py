@@ -269,6 +269,30 @@ def watch_memory(job):
     threading.Thread(target=beat, daemon=True).start()
 
 
+def unknown_game(job, c, driver, game_dir, keys, tid):
+    from . import cleanup
+    """A game upstream has no profile for: survey it and write the provisional profile, and keep both (they are small) in the IPAs folder to send for a real profile."""
+    job.log(f'[RED] {tid} has no profile yet: surveying the game and saving what a profile is made from')
+    job.set(stage='surveying the game')
+    pdir = job.dir / 'profile'
+    try:
+        driver.build(game_dir, keys, None, job.dir, log=job.log, extra=['--profile-out', str(pdir)], profile_only=True)
+    except driver.ProfileDone:
+        pass
+    out = Path(c['ipas']) / f'{tid} profile'
+    shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for src in list(Path(game_dir).glob('*_survey/survey.md')) + list(pdir.rglob('*')):
+        if src.is_file() and src.stat().st_size < 5_000_000:
+            rel = src.name if src.name == 'survey.md' else src.relative_to(pdir)
+            dst = out / rel; dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src, dst); n += 1
+    if not n: raise RuntimeError(f'nxnative has no profile for this game ({tid}) and the survey could not be saved: see the log')
+    cleanup.free_work(job.dir, job.log, 'the survey files')
+    job.log(f'saved {n} files to IPAs/{out.name}')
+    job.set(state='failed', stage='needs a profile', error=f'This game ({tid}) has no profile yet, so no IPA can be built. What a profile is made from is saved in the IPAs folder: "{out.name}". Send that folder to be turned into a profile.')
+    return 0
+
+
 def watch_disk(job, floor_gb=3.0):
     """The disk, watched while a build runs: a line every two minutes with the job's biggest folders (a log that says where the space went), and a stop before the disk is full: the work
     files are given back, the build is marked failed with a plain message, and the build thread is interrupted (the app is killed if it does not stop within a minute, which is better than
@@ -437,7 +461,7 @@ def run(job_dir):
             job.log(f'game: {tid}')
             from . import shells as sh
             if not sh.supported(tid):
-                raise RuntimeError(f'nxnative does not support this game yet ({tid}): every game needs a profile made on a Mac first. The supported games are listed at github.com/seedds/nxnative')
+                return unknown_game(job, c, driver, game_dir, keys, tid)
             job.set(stage='getting the player')
             z = sh.get(tid, shells, c['shells'], job.log)
             shells = z.parent
