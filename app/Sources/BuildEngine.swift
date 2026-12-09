@@ -15,6 +15,7 @@ struct JobStatus: Decodable {
     var n: Int?      // how many steps this build has
     var free_gb: Double?   // free space on the phone now
     var used_gb: Double?   // what this build has taken so far
+    var notes: [String]?   // what the user should know about the finished IPA (a part left out, ...)
 }
 
 /// The phone's storage, as the screens show it.

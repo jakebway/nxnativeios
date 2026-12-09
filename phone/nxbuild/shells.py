@@ -52,6 +52,11 @@ def get(tid, cache, bundled, log, progress=None):
     if bundled and (Path(bundled) / name).is_file(): return Path(bundled) / name
     z = d / name; stamp = d / f'shell-{tid}.sha'
     if z.is_file() and (not stamp.is_file() or stamp.read_text() != sha): z.unlink()   # built from another profile than this one
+    ident = d / f'shell-{tid}.id'; known = ident.read_text() if ident.is_file() else ''
+    try:   # which build the published player is (a few bytes, every build): a player built again (a fix in the patches) replaces the cached one
+        _fetch(c, ident.name, ident, tid, log, 'the player\'s version')
+        if z.is_file() and ident.read_text() != known: z.unlink(); log('shell: a newer player was published')
+    except RuntimeError: pass   # offline, or a player published before versions: the cached one
     if z.is_file() and z.stat().st_size > 1_000_000: return z
     log(f'shell: downloading the player for {tid} (about 17 MB, once)')
     _fetch(c, name, z, tid, log, 'the player', progress)

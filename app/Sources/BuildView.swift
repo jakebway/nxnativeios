@@ -91,9 +91,12 @@ struct BuildView: View {
                     Text("Your IPA is ready").font(.title3.weight(.semibold))
                     Text([url.deletingPathExtension().lastPathComponent, bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }].compactMap { $0 }.joined(separator: " · "))
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    if FileManager.default.fileExists(atPath: url.deletingPathExtension().path + " game files/romfs.img") {
-                        Text("After installing, open Files → On My iPhone → NXnativeiOS → IPAs → “\(url.deletingPathExtension().lastPathComponent) game files”, copy romfs.img and the msl folder, and paste both into the game's own folder (On My iPhone → the game).")
-                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    ForEach(s.notes ?? [], id: \.self) { n in
+                        Label(n, systemImage: "info.circle.fill").font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.leading)
+                    }
+                    let gf = URL(fileURLWithPath: url.deletingPathExtension().path + " game files", isDirectory: true)
+                    if FileManager.default.fileExists(atPath: gf.path) {
+                        NextSteps(game: url.deletingPathExtension().lastPathComponent, files: gf)
                     }
                     if FileManager.default.fileExists(atPath: url.path) {
                         ShareLink(item: url) { Label("Install with FlareStore", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
@@ -231,4 +234,30 @@ enum DocPicker {
 
 func clock(_ t: Double?) -> String {
     let n = Int(t ?? 0); return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%d:%02d", n / 60, n % 60)
+}
+
+
+/// After a build that keeps the game files out of the IPA: the four things to do, in order, each with its button
+struct NextSteps: View {
+    let game: String
+    let files: URL
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Next steps").font(.headline)
+            step(1, "Tap **Install with FlareStore** below and install it.")
+            step(2, "Tap **Open game files**. In Files tap **Select** (top right), then **Select All**.")
+            step(3, "Tap the folder icon (**Move**), go to **On My iPhone → \(game)** and tap **Move**. Move everything as it is, folders too: don't open them.")
+            step(4, "Open the game. Moving instead of copying keeps one copy, so no space is wasted.")
+            Button { openInFiles(files) } label: { Label("Open game files", systemImage: "folder.fill").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).tint(.orange)
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    private func step(_ n: Int, _ t: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(n)").font(.caption.weight(.bold)).frame(width: 22, height: 22).background(.orange, in: Circle()).foregroundStyle(.white)
+            Text(t).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }

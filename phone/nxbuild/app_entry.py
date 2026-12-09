@@ -488,23 +488,25 @@ def run(job_dir):
             raise RuntimeError(reds[-1].split('[RED]', 1)[1].strip().strip('"}') if reds else f'the build stopped (exit code {rc})')
         out = Path(c['ipas']); out.mkdir(parents=True, exist_ok=True)
         dst = out / ipas[-1].name; os.replace(ipas[-1], dst)
-        if o.get('small_ipa', True):   # the game's files as one image, named the way the game looks for it, beside the IPA
-            imgs = sorted((job.dir / 'build').rglob('RomFS.img'), key=lambda f: f.stat().st_mtime)
-            if imgs:
-                fdir = out / f'{dst.stem} game files'; fdir.mkdir(parents=True, exist_ok=True)
-                os.replace(imgs[-1], fdir / 'romfs.img'); job.log(f'game files: {fdir.name}/romfs.img ({(fdir / "romfs.img").stat().st_size / 1e9:.1f} GB)')
-            else: job.log('[RED] the game files image was not found: the app will not find its game files')
-            ms = job.dir / 'build/ipa/msl_src.txt'   # written by assemble.py: where the iOS shader libraries are
-            libs = [Path(ms.read_text().strip())] if ms.is_file() and Path(ms.read_text().strip()).exists() else []
-            if libs:
-                mdir = out / f'{dst.stem} game files' / 'msl'; mdir.mkdir(parents=True, exist_ok=True)
-                for q in libs: shutil.rmtree(mdir / q.name, ignore_errors=True) if (mdir / q.name).is_dir() else (mdir / q.name).unlink(missing_ok=True); os.replace(q, mdir / q.name)
-                job.log(f'game files: {dst.stem} game files/msl (shader libraries)')
-            else: job.log('[RED] the shader libraries were not found: the app will have no shaders')
+        if o.get('small_ipa', True):   # the game's files (assemble.py's handover.tsv: place <TAB> source), named and placed the way the player looks for them in its Documents
+            fdir = out / f'{dst.stem} game files'; shutil.rmtree(fdir, ignore_errors=True); fdir.mkdir(parents=True, exist_ok=True)
+            ho = job.dir / 'build/ipa/handover.tsv'; moved = []
+            for l in (ho.read_text().splitlines() if ho.is_file() else []):
+                place, src = l.split('\t', 1); src = Path(src); to = fdir / place
+                if not src.exists(): job.log(f'[RED] game files: {place} was not made ({src})'); continue
+                to.parent.mkdir(parents=True, exist_ok=True); os.replace(src, to); moved.append(place)
+            if not moved: job.log('[RED] the game files were not found: the app will not find them')
+            else: job.log(f'game files: {fdir.name}: ' + ', '.join(moved) + f' ({cleanup._size(fdir) / 1e9:.1f} GB)')
         if not o.get('keep_build'): shutil.rmtree(job.dir / 'build', ignore_errors=True); shutil.rmtree(job.dir / 'input', ignore_errors=True)
         if not o.get('keep_build'): cleanup.free_work(job.dir, job.log, 'the build\'s work files')
         job.finish_times()
-        job.set(state='done', stage='done', progress=1.0, ipa=str(dst), detail='', eta=None)
+        notes = []
+        try:
+            for l in (job.dir / 'log.txt').read_text(errors='replace').splitlines():
+                m = re.search(r'\[skip\] program \d+ \((.*?)\)', l)
+                if m and m[1] not in ' '.join(notes): notes.append(f'{m[1]} is not in this IPA yet: it makes its code while it runs, which needs the capture step NXnativeiOS does not have yet. Its tile in the menu returns to the menu.')
+        except OSError: pass
+        job.set(state='done', stage='done', progress=1.0, ipa=str(dst), detail='', eta=None, notes=notes)
         job.log(f'done: {dst.name}')
         return 0
     except BaseException as e:

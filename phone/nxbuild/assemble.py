@@ -3,7 +3,8 @@
 Inputs are build_ipa.sh's (the NSP script passes them in the environment, see build_ipa_from_nsp.py "ipa_env"), plus the player shell:
   GAME PATCHED ROMFS MSL_IOS GFXAPI AOC CONTROL DM_DISPLAY_NAME DM_BUNDLE_ID DM_APP_VERSION DM_LANG DM_SHOW_FPS DM_ICON DM_COPY_ROMFS DM_ENV_FILE
   NXB_SHELL   the unpacked shell app (Payload/DmIOS.app from shell-<title ID>.zip, release "shells")
-Only single-program games (no PROGRAMS_TSV) in version 1.
+PROGRAMS_TSV (a game of several programs, Super Mario 3D All-Stars): every program's modules in NXGame.framework under its tag p<N>, its tables in dm/p<N>, dm/programs.txt,
+and its files under p<N>/ and msl/p<N>/ (in the app, or in the game files the player takes from Documents: patch 0007), as build_ipa.sh does.
 
 The app gets: NXGame.framework (mkgameframework.py) in place of the embedded modules; dm/ the rewriter and shader tables and launcher.json, as
 build_ipa.sh program_tables; romfs.img (or romfs/) with html/ and jit/ beside it, as stage_resources.sh; msl/b-<chain>[.img] (MSL source: patch 0002);
@@ -101,9 +102,16 @@ def icon_pngs(icon, app, log=None):
 
 def assemble(out_ipa, log=None):
     e = os.environ; repo = _repo()
-    if e.get('PROGRAMS_TSV'): raise AssembleError('games of several programs are not supported on the phone yet')
     game, patched, romfs, msl_ios = e['GAME'], Path(e['PATCHED']), Path(e['ROMFS']), Path(e['MSL_IOS'])
     gfx = e.get('GFXAPI') or 'nvn'
+    progs = None   # [(index, profile, patched, RomFS, iOS shaders, graphics API)], program 0 first
+    if e.get('PROGRAMS_TSV'):
+        progs = []
+        for l in Path(e['PROGRAMS_TSV']).read_text().splitlines():
+            if not l.strip() or l.startswith('#'): continue
+            n, gid, pt, rf, ms, gx = l.split('\t')[:6]
+            progs.append((int(n), gid, Path(pt), Path(rf), Path(ms), gx or 'nvn'))
+        progs.sort()
     if e.get('NXB_SHELL') and e['NXB_SHELL'] != 'None': shell = Path(e['NXB_SHELL'])
     else:   # the bundled shell for this game: shell-<title ID>.zip (release "shells"), unpacked once per build
         z = Path(e.get('NXB_SHELLS', '')) / f'shell-{game.upper()}.zip'
@@ -124,37 +132,53 @@ def assemble(out_ipa, log=None):
     app = stage / shell.name
     _say(log, f'app: {e.get("DM_DISPLAY_NAME")} {e.get("DM_APP_VERSION")} ({e.get("DM_BUNDLE_ID")})')
     shutil.copytree(shell, app, symlinks=True)
-    # the game's code: NXGame.framework
-    mods = _game_py(repo, 'modules', game, str(patched)).split()
-    jit = romfs.parent / 'jit/jit.img'
+    slim = e.get('DM_COPY_ROMFS', 'YES') == 'NO'
+    hand = []   # (place in the game files, source): what the app hands over beside the IPA for the player's Documents (slim IPA)
     import mkgameframework as mk
     fw = app / 'Frameworks/NXGame.framework'; fw.mkdir(parents=True, exist_ok=True)
-    _say(log, f'NXGame.framework: {" ".join(mods)}')
-    mk.write_dylib(mk.layout_sections(str(patched), mods, '', str(jit) if jit.is_file() else None), str(fw / 'NXGame'), 'ios')
+    rows = progs or [(None, game, patched, romfs, msl_ios, gfx)]
+    secs = []
+    for n, gid, pt, rf, ms, gx in rows:   # the game's code: NXGame.framework, each program's modules under its tag
+        mods = _game_py(repo, 'modules', gid, str(pt)).split()
+        jit = rf.parent / 'jit/jit.img'
+        tag = '' if n is None else f'p{n}'
+        _say(log, f'NXGame.framework{" " + tag if tag else ""}: {" ".join(mods)}{" + nn::jit image" if jit.is_file() else ""}')
+        secs += mk.layout_sections(str(pt), mods, tag, str(jit) if jit.is_file() else None)
+    mk.write_dylib(secs, str(fw / 'NXGame'), 'ios')
     (fw / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': f'{e["DM_BUNDLE_ID"]}.NXGame', 'CFBundleExecutable': 'NXGame', 'CFBundlePackageType': 'FMWK',
         'CFBundleName': 'NXGame', 'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0', 'MinimumOSVersion': '26.0', 'CFBundleSupportedPlatforms': ['iPhoneOS']}))
-    # tables
-    tables(repo, game, patched, gfx, app / 'dm', e.get('CONTROL') or romfs.parent / 'control.nacp', log)
-    # the game files (stage_resources.sh sync_romfs / beside_romfs)
-    if e.get('DM_COPY_ROMFS', 'YES') == 'NO':   # the game files stay out: the identity of the image goes in, so the app only takes the image this build was made for
-        if romfs.is_file():
-            sys.path.insert(0, str(repo / 'dm/tools')); import romfs_image
-            (app / 'romfs.id').write_text(romfs_image.identity(str(romfs), game, e.get('DM_APP_VERSION') or '1.0', e.get('PKG', '')) + '\n')
-        _say(log, 'game files: left out of the IPA; copy romfs.img into the game\'s folder in Files')
-    if e.get('DM_COPY_ROMFS', 'YES') != 'NO':
-        _copy(romfs, app / ('romfs.img' if romfs.is_file() else 'romfs'))
-        _say(log, f'game files: {romfs.name}')
-    for d in ('html', 'jit'):
-        if (romfs.parent / d).is_dir(): _copy(romfs.parent / d, app / d)
-    # shaders
-    msldir = {'vulkan': 'vk', 'gl': 'gl'}.get(gfx, 'b-' + chain_version(repo))
-    src = msl_ios / msldir
-    if not src.is_dir() and not Path(str(src) + '.img').is_file(): raise AssembleError(f'no shader libraries at {src}')
-    if e.get('DM_COPY_ROMFS', 'YES') == 'NO':   # slim IPA: the shader libraries travel with the game files (Documents/msl, patch 0004); the app is only code and tables
-        (Path(e.get('W') or out_ipa.parent / 'ipa-work') / 'msl_src.txt').write_text(str(src if src.is_dir() else Path(str(src) + '.img')))   # where the app finds them to hand over
-        _say(log, 'shader libraries: left out of the IPA; copy the msl folder into the game\'s folder in Files')
-    elif src.is_dir(): _copy(src, app / 'msl' / msldir)
-    else: _copy(Path(str(src) + '.img'), app / 'msl' / (msldir + '.img'))
+    if progs: (app / 'dm').mkdir(parents=True, exist_ok=True); (app / 'dm/programs.txt').write_text(''.join(f'{r[0]}\n' for r in progs))
+    for n, gid, pt, rf, ms, gx in rows:
+        sub = '' if n is None else f'p{n}/'
+        # tables
+        ctl = (e.get('CONTROL') or rf.parent / 'control.nacp') if not n else rf.parent / 'control.nacp'
+        tables(repo, gid, pt, gx, app / 'dm' / sub.rstrip('/') if sub else app / 'dm', ctl, log)
+        # the game files (stage_resources.sh sync_romfs / beside_romfs)
+        img = 'romfs.img' if rf.is_file() else 'romfs'
+        if slim:
+            if rf.is_file() and not progs:   # the identity of the image goes in, so the app only takes the image this build was made for
+                sys.path.insert(0, str(repo / 'dm/tools')); import romfs_image
+                (app / 'romfs.id').write_text(romfs_image.identity(str(rf), gid, e.get('DM_APP_VERSION') or '1.0', e.get('PKG', '')) + '\n')
+            hand.append((sub + img, rf))
+            for d in ('html', 'jit'):
+                if (rf.parent / d).is_dir(): hand.append((sub + d, rf.parent / d))
+        else:
+            _copy(rf, app / (sub + img)); _say(log, f'game files: {sub}{rf.name}')
+            for d in ('html', 'jit'):
+                if (rf.parent / d).is_dir(): _copy(rf.parent / d, app / (sub + d))
+        # shaders
+        msldir = {'vulkan': 'vk', 'gl': 'gl'}.get(gx, 'b-' + chain_version(repo))
+        src = ms / msldir
+        if not src.is_dir() and not Path(str(src) + '.img').is_file(): raise AssembleError(f'no shader libraries at {src}')
+        lib = src if src.is_dir() else Path(str(src) + '.img')
+        if slim: hand.append((f'msl/{sub}{lib.name}', lib))   # the shader libraries travel with the game files (Documents/msl, patches 0004 / 0007)
+        else: _copy(lib, app / 'msl' / (sub + lib.name))
+        if n in (None, 0): gfx, msl0 = gx, msldir
+    msldir = msl0
+    if slim:
+        w = Path(e.get('W') or out_ipa.parent / 'ipa-work'); w.mkdir(parents=True, exist_ok=True)
+        (w / 'handover.tsv').write_text(''.join(f'{a}\t{b}\n' for a, b in hand))
+        _say(log, 'game files: left out of the IPA; they go in the game files folder beside it (' + ', '.join(a for a, _ in hand) + ')')
     # DLC
     if e.get('AOC') and Path(e['AOC']).is_dir(): _copy(e['AOC'], app / 'aoc')
     if e.get('DM_ENV_FILE') and Path(e['DM_ENV_FILE']).is_file(): shutil.copyfile(e['DM_ENV_FILE'], app / 'dm/env.txt')
@@ -164,7 +188,7 @@ def assemble(out_ipa, log=None):
     lang = e.get('DM_LANG') or 'en-US'
     try:
         import json
-        lj = json.loads((app / 'dm/launcher.json').read_text())
+        lj = json.loads((app / ('dm/p0/launcher.json' if progs else 'dm/launcher.json')).read_text())
         ld = next((x.get('default') for x in lj.get('settings', []) if x.get('env') == 'DM_LANG'), '')
         if ld and ld != lang: _say(log, f'game language: the game has no {lang}; packing {ld}, its first'); lang = ld
     except (OSError, ValueError): pass

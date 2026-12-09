@@ -36,7 +36,7 @@ struct IPAsView: View {
                             Image(systemName: "folder.fill").foregroundStyle(.orange)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Game files").font(.subheadline.weight(.medium))
-                                Text(ByteCountFormatter.string(fromByteCount: g.size, countStyle: .file) + " · copy to the game's folder after installing").font(.caption2).foregroundStyle(.secondary)
+                                Text(ByteCountFormatter.string(fromByteCount: g.size, countStyle: .file) + " · move everything in it to the game's folder after installing").font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
                             Button { openInFiles(g.url) } label: { Label("Open", systemImage: "folder").font(.subheadline) }.buttonStyle(.bordered).controlSize(.small)

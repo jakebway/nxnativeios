@@ -94,6 +94,7 @@ jobs:
           for i in $(seq 1 12); do
             if git fetch -q --depth 1 origin shells-data; then git checkout -q -f -B shells-data FETCH_HEAD; else git checkout -q --orphan shells-data; fi
             mkdir -p "$c"; cp "$z" "$p" "$c/"
+            echo "${{ github.run_id }}.${{ github.run_attempt }} $(cat "$W"/patches/*.patch | sha1sum | cut -c1-12)" > "$c/shell-$g.id"   # which build this player is: the phone fetches it again when this changes
             git add -A; git commit -q -m "shell $g (nxnative $c)" || true
             git push -q origin shells-data && exit 0 || sleep $((RANDOM % 20 + 5))
           done

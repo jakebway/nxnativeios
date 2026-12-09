@@ -1,0 +1,20 @@
+diff --git a/dm/ios/Sources/main.m b/dm/ios/Sources/main.m
+--- a/dm/ios/Sources/main.m
++++ b/dm/ios/Sources/main.m
+@@ -76,6 +76,8 @@
+     if (prog) {   // the program's files are in the app (Documents holds one image, one program's)
+         NSString *p = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:prog], *img = [p stringByAppendingPathComponent:@"romfs.img"], *d = [p stringByAppendingPathComponent:@"romfs"];
+         if (romfs_image_complete(img)) return img;
++        // nxnativeios: a slim IPA of a game of several programs keeps each program's image in Documents/p<N>/romfs.img (any letter case), copied there with the shader libraries (Documents/msl/p<N>)
++        for (NSString *dimg in romfs_document_images([doc stringByAppendingPathComponent:prog])) if (romfs_image_complete(dimg)) return dimg;
+         return [fm fileExistsAtPath:[d stringByAppendingPathComponent:@(DM_GAME_ROMFS_MARKER)]] ? d : nil;
+     }
+     for (NSString *img in romfs_document_images(doc)) {
+@@ -240,6 +242,7 @@
+     setenv("DM_NVN_SHMAP", [dmdir stringByAppendingPathComponent:@"shader_map.tsv"].fileSystemRepresentation, 0);
+     NSString *dmsl = [doc stringByAppendingPathComponent:@"msl"];   // a slim IPA (nxnativeios): the shader libraries come with the game files in Documents/msl
+     if (!prog && [[fm contentsOfDirectoryAtPath:dmsl error:nil] count]) { msl = dmsl; fprintf(stderr, "boot: shader libraries in Documents/msl\n"); }
++    if (prog && [[fm contentsOfDirectoryAtPath:[dmsl stringByAppendingPathComponent:prog] error:nil] count]) { msl = [dmsl stringByAppendingPathComponent:prog]; fprintf(stderr, "boot: shader libraries in Documents/msl/%s\n", prog.UTF8String); }
+     setenv("DM_MSL_DIR", msl.fileSystemRepresentation, 0);
+     return dmdir;
+ }

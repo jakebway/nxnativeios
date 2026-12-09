@@ -5,7 +5,7 @@ The script is loaded as a module, not as __main__, so the Mac checks it starts w
 replaced by the phone's before cli() runs. Everything else is the script's own: the game profile, extraction, rewrite, shader split, shader build, reuse of
 finished steps by fingerprint, its progress events.
 """
-import importlib.util, os, sys
+import importlib.util, os, sys, types
 from pathlib import Path
 from . import shim
 
@@ -127,6 +127,29 @@ def _trace_steps(mod):
         if n not in ('files_under', 'reused', 'data_rows'): wrap(n)
 
 
+def _phone_programs(mod):
+    """A game of several programs (Super Mario 3D All-Stars) on the phone. A program whose code comes through nn::jit (its profile's jit_key_data: Super Mario 64) needs its plugin's output
+    captured by booting it in the Mac host (capture_jit), which a phone cannot do yet: it is left out, and the launcher's tile for it comes back to the launcher (main.m: "program N is not in
+    this app"). Every program's game files go beside the IPA (DM_PROGRAMS_SEPARATE, patches 0007 / 0008)."""
+    os.environ['DM_PROGRAMS_SEPARATE'] = '1'
+    def other_programs(args, g, first=None):
+        runs = {}
+        for n, gid in g.pairs('programs') if g.get('programs', '') and not getattr(args, 'in_programs', None) else ():
+            import game as gamemod
+            try: pg = gamemod.load(gid)
+            except Exception: pg = None
+            if pg is not None and pg.get('jit_key_data', '') and os.environ.get('NXB_JIT_PROGRAMS') != '1':
+                mod.say(f'[skip] program {n} ({pg.get("name", gid)}): it makes its code while it runs (nn::jit), which the phone cannot capture yet; the app is built without it, '
+                        f'and its tile in the game\'s menu returns to the menu')
+                continue
+            mod.say(f'==== program {n}')
+            sub = types.SimpleNamespace(**vars(args)); sub.program, sub.in_programs = int(n), first or {}
+            runs[int(n)] = mod.main(sub)
+        mod.PROGRAM_INDEX = 0
+        return runs
+    mod.other_programs = other_programs
+
+
 class ProfileDone(BaseException):
     """raised once the survey and the provisional profile are written, for a game upstream has no profile for"""
 
@@ -144,6 +167,7 @@ def build(game_dir, keys, shell_app, out_dir=None, log=None, extra=(), profile_o
     spec.loader.exec_module(mod)
     _phone_checks(mod)
     _phone_shaders(mod)
+    _phone_programs(mod)
     _trace_steps(mod)
     if profile_only:
         real = mod.write_profile
