@@ -148,7 +148,7 @@ class Job:
         if kind == 'stage':
             try: from . import cleanup; self.log(f'[disk] {cleanup.free_gb(self.dir):.1f} GB free')
             except Exception: pass
-        if kind == 'stage' and stage_key(ev.get('name')) == 'rewrite':
+        if kind == 'stage' and stage_key(ev.get('name')) == 'rewrite' and not getattr(self, 'keep_game', False):   # a game of several programs (Super Mario 3D All-Stars) builds each program from the same folder
             self.free('input/game', 'the game file copy (its contents are unpacked)')
         if kind == 'stage_end' and stage_key(ev.get('name')).startswith('ios shaders'):
             for d in (self.dir / 'build').glob('*/shader/pkg*'): self.free(d, 'the shader package')
@@ -466,6 +466,8 @@ def run(job_dir):
                 return unknown_game(job, c, driver, game_dir, keys, tid)
             job.set(stage='getting the player')
             z = sh.get(tid, shells, c['shells'], job.log)
+            try: job.keep_game = any(l.startswith('programs\t') for l in (Path(os.environ['NXB_UPSTREAM']) / 'dm/games' / tid / 'game.tsv').read_text().splitlines())
+            except OSError: pass
             shells = z.parent
             pp = sh.phone_profile(Path(c.get('shell_cache') or Path(c['shells']).parent / 'Shells').parent, tid)
             if (pp / 'game.tsv').is_file(): profile_out = str(pp.parent)   # a profile made on a phone: the build reuses it as its provisional profile
