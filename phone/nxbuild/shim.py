@@ -15,7 +15,7 @@ and multiprocessing pools with ThreadPool below (threads, no multiprocessing mac
 Anything else fails with exit code 127 and says so.
 """
 import time
-import json, contextlib, ctypes, io, os, runpy, shutil, subprocess, sys, tempfile, threading, types
+import json, re, contextlib, ctypes, io, os, runpy, shutil, subprocess, sys, tempfile, threading, types
 
 PIPE, STDOUT, DEVNULL = subprocess.PIPE, subprocess.STDOUT, subprocess.DEVNULL
 _RealPopen = subprocess.Popen
@@ -87,16 +87,16 @@ def _spirv_cross(args, out):
 def _opt(args, name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
 
-def _xcrun(args, out, stdin):
+def _xcrun(args, out, stdin, cwd=None):
     a = list(args)
     while a and a[0] in ('-sdk', '--sdk'): a = a[2:]
     if not a: return 1
     if a[0] in ('-f', '--find'): out.write(f'/nxnativeios/xcrun/{a[1]}\n'); return 0
     if a[0] == '--show-sdk-path': out.write('/nxnativeios/sdk\n'); return 0
     if a[0] in ('--show-sdk-version', '--show-sdk-build-version'): out.write('26.0\n'); return 0
-    return _metal(a[0], a[1:], out, stdin)
+    return _metal(a[0], a[1:], out, stdin, cwd)
 
-def _metal(tool, a, out, stdin):
+def _metal(tool, a, out, stdin, cwd=None):
     tool = os.path.basename(tool)
     if '--version' in a: out.write(f'{METAL_VERSION}\n'); return 0
     dst = _opt(a, '-o')
@@ -111,7 +111,16 @@ def _metal(tool, a, out, stdin):
         return 0
     if tool == 'metallib':
         ins = [x for x in a if not x.startswith('-') and x != dst]
-        shutil.copyfile(ins[0], dst)   # the "library" = the MSL source (one input: the chain links one AIR per library)
+        if cwd: ins = [x if os.path.isabs(x) else os.path.join(cwd, x) for x in ins]   # vk_shaders.py links relative names from the folder of the AIR files
+        if len(ins) == 1:
+            shutil.copyfile(ins[0], dst)   # the "library" = the MSL source (the NVN chain links one AIR per library)
+            return 0
+        # several shaders (vk_shaders.py): an archive of their sources, "NXMSL1\n" then "<function>\t<bytes>\n<source>" each; the player compiles a shader when it first asks for it (hle_vk.m, patch 0006)
+        with open(dst, 'wb') as f:
+            f.write(b'NXMSL1\n')
+            for x in ins:
+                name = 'vk_' + re.sub(r'\.(macosx|iphoneos)\.air$', '', os.path.basename(x)); data = open(x, 'rb').read()
+                f.write(f'{name}\t{len(data)}\n'.encode() + data)
         return 0
     out.write(f'[RED] nxnativeios: {tool} is not available on the phone\n'); return 127
 
@@ -202,8 +211,8 @@ def _dispatch(args, out, out_bin, stdin, env, cwd):
     if exe == 'nx_extract': return _nxtools('nx_extract_main', rest, out)
     if exe == 'dmsh_xlate': return _nxtools('dmsh_xlate_main', rest, out)
     if exe == 'spirv-cross': return _spirv_cross(rest, out)
-    if exe == 'xcrun': return _xcrun(rest, out, stdin)
-    if exe in ('metal', 'metallib'): return _metal(exe, rest, out, stdin)
+    if exe == 'xcrun': return _xcrun(rest, out, stdin, cwd)
+    if exe in ('metal', 'metallib'): return _metal(exe, rest, out, stdin, cwd)
     if exe == 'sysctl': return _sysctl(rest, out)
     if exe == 'xcode-select': out.write('/nxnativeios/xcode\n'); return 0
     if exe == 'zstd': return _zstd(rest, out_bin, stdin)

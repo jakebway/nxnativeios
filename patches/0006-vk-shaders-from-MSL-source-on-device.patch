@@ -1,0 +1,86 @@
+diff --git a/dm/gfx/vk/hle_vk.m b/dm/gfx/vk/hle_vk.m
+--- a/dm/gfx/vk/hle_vk.m
++++ b/dm/gfx/vk/hle_vk.m
+@@ -137,6 +137,43 @@
+ typedef struct { char key[17]; int frag, nres; shres res[24]; } shinfo;
+ static shinfo *g_sh; static int g_nsh;
+ static id<MTLLibrary> g_lib;
++// nxnativeios: the phone has no offline Metal compiler. Its builder writes vk_shaders.metallib as an archive of MSL sources ("NXMSL1\n", then per shader "<function name>\t<byte count>\n" and the
++// source), or as one MSL source; a file that starts with "MTLB" is a real metallib. A shader of an archive is compiled the first time it is asked for (Metal keeps compiled source in its own cache).
++static NSMutableDictionary<NSString *, NSString *> *g_msl_src;      // function name -> MSL source (archive)
++static NSMutableDictionary<NSString *, id<MTLLibrary>> *g_msl_lib;  // function name -> its compiled library
++static NSLock *g_msl_lock;
++static MTLCompileOptions *msl_options(void) {
++    MTLCompileOptions *o = [MTLCompileOptions new]; o.preserveInvariance = YES; o.mathMode = MTLMathModeRelaxed; o.languageVersion = MTLLanguageVersion3_2; return o;
++}
++static id<MTLLibrary> msl_load(NSData *d, NSError **err) {
++    const uint8_t *b = d.bytes; size_t n = d.length;
++    if (n >= 4 && !memcmp(b, "MTLB", 4)) { dispatch_data_t dd = dispatch_data_create(b, n, NULL, ^{ (void)d; }); return [g_dev newLibraryWithData:dd error:err]; }
++    if (n >= 7 && !memcmp(b, "NXMSL1\n", 7)) {
++        g_msl_src = [NSMutableDictionary new]; g_msl_lib = [NSMutableDictionary new]; g_msl_lock = [NSLock new];
++        size_t i = 7;
++        while (i < n) {
++            const uint8_t *nl = memchr(b + i, '\n', n - i); if (!nl) break;
++            NSString *h = [[NSString alloc] initWithBytes:b + i length:nl - (b + i) encoding:NSUTF8StringEncoding];
++            NSArray *p = [h componentsSeparatedByString:@"\t"]; i = (nl - b) + 1;
++            size_t len = p.count == 2 ? (size_t)[p[1] longLongValue] : 0; if (!len || i + len > n) break;
++            g_msl_src[p[0]] = [[NSString alloc] initWithBytes:b + i length:len encoding:NSUTF8StringEncoding]; i += len;
++        }
++        return nil;   // no single library: shaders are compiled one by one (vk_function)
++    }
++    NSString *src = [[NSString alloc] initWithBytes:b length:n encoding:NSUTF8StringEncoding];
++    return src ? [g_dev newLibraryWithSource:src options:msl_options() error:err] : nil;
++}
++static id<MTLFunction> vk_function(NSString *name, MTLFunctionConstantValues *cv, NSError **err) {
++    id<MTLLibrary> lib = g_lib;
++    if (!lib && g_msl_src) {
++        [g_msl_lock lock];
++        lib = g_msl_lib[name];
++        if (!lib && g_msl_src[name]) { lib = [g_dev newLibraryWithSource:g_msl_src[name] options:msl_options() error:err]; if (lib) g_msl_lib[name] = lib; }
++        [g_msl_lock unlock];
++    }
++    if (!lib) return nil;
++    return cv ? [lib newFunctionWithName:name constantValues:cv error:err] : [lib newFunctionWithName:name];
++}
+ static int sh_cmp(const void *a, const void *b) { return memcmp(((const shinfo *)a)->key, ((const shinfo *)b)->key, 16); }
+ static void sh_load(void) {
+     const char *d = getenv("DM_MSL_DIR"); char p[1024];
+@@ -162,8 +199,9 @@
+     qsort(g_sh, g_nsh, sizeof *g_sh, sh_cmp);   // looked up by key (Super Mario Galaxy creates over 3,000 modules at boot)
+     snprintf(p, sizeof p, "%s/vk/vk_shaders.metallib", d);
+     NSError *err = nil;
+-    g_lib = [g_dev newLibraryWithURL:[NSURL fileURLWithPath:@(p)] error:&err];
+-    if (!g_lib) LOG("[vk] [RED] shader library failed to load %s: %s", p, err.localizedDescription.UTF8String);
++    NSData *lib_data = [NSData dataWithContentsOfFile:@(p) options:NSDataReadingMappedIfSafe error:&err];
++    g_lib = lib_data ? msl_load(lib_data, &err) : nil;
++    if (!g_lib && !g_msl_src) LOG("[vk] [RED] shader library failed to load %s: %s", p, err.localizedDescription.UTF8String);
+ }
+ static const shinfo *sh_find(const char *key) { shinfo k; memcpy(k.key, key, 16); return g_nsh ? bsearch(&k, g_sh, g_nsh, sizeof *g_sh, sh_cmp) : NULL; }
+ 
+@@ -903,7 +941,7 @@
+     for (int i = 0; i < 8; i++) snprintf(m->key + 2 * i, 3, "%02x", h[i]);
+     sh_capture(m->key, ci->pCode, ci->codeSize);
+     m->si = sh_find(m->key);
+-    @autoreleasepool { if (m->si && g_lib) m->fn = [g_lib newFunctionWithName:[NSString stringWithFormat:@"vk_%s", m->key]]; }
++    @autoreleasepool { if (m->si) m->fn = vk_function([NSString stringWithFormat:@"vk_%s", m->key], nil, NULL); }
+     if (!m->fn) LOG("[vk] [RED] shader %s (%zu bytes of SPIR-V) is not in the library", m->key, ci->codeSize);
+     else OLOG("CreateShaderModule %s", m->key);
+     *out = m; return VK_SUCCESS;
+@@ -959,7 +997,7 @@
+             else RED1("specialization constant of Metal type %lu not handled", (unsigned long)c.type);
+         }
+     NSError *err = nil;
+-    id<MTLFunction> f = [g_lib newFunctionWithName:[NSString stringWithFormat:@"vk_%s%s", key, dual ? "_d" : ""] constantValues:cv error:&err];
++    id<MTLFunction> f = vk_function([NSString stringWithFormat:@"vk_%s%s", key, dual ? "_d" : ""], cv, &err);
+     if (!f) LOG("[vk] [RED] shader %s with its specialization constants: %s", key, err.localizedDescription.UTF8String);
+     return f;
+ }
+@@ -974,7 +1012,7 @@
+             else if (st->stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
+                 if (dual && m->fn) {   // pipelines may be built on several threads
+                     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&mu);
+-                    if (!m->tried_d) { m->tried_d = 1; m->fn_d = [g_lib newFunctionWithName:[NSString stringWithFormat:@"vk_%s_d", m->key]]; }
++                    if (!m->tried_d) { m->tried_d = 1; m->fn_d = vk_function([NSString stringWithFormat:@"vk_%s_d", m->key], nil, NULL); }
+                     pthread_mutex_unlock(&mu);
+                 }
+                 pd.fragmentFunction = spec_fn(dual && m->fn_d ? m->fn_d : m->fn, m->key, dual && m->fn_d, st->pSpecializationInfo); p->fs = m->si;
