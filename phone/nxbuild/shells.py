@@ -35,7 +35,10 @@ def get(tid, cache, bundled, log, progress=None):
         import zipfile
         with zipfile.ZipFile(pz) as zf: zf.extractall(prof.parent)
         if not prof.is_dir(): raise RuntimeError(f'{pz.name} holds no profile for {tid}')
-    if (prof / '.phone-made').is_file() and prof != own:   # made on a phone from the game's own files: not a registered profile, so the build fills in its shader tables (the way a game's own provisional profile is) instead of comparing them with empty ones
+    def empty_map(d):   # a profile whose shader map holds no row was never brought up on a Mac: only the survey made it
+        try: return not any(l.strip() and not l.startswith(('#', 'package\t')) for l in (d / 'shader_map.tsv').read_text(errors='replace').splitlines())
+        except OSError: return False
+    if ((prof / '.phone-made').is_file() or empty_map(prof)) and prof != own:   # made on a phone from the game's own files: not a registered profile, so the build fills in its shader tables (the way a game's own provisional profile is) instead of comparing them with empty ones
         import shutil
         own.parent.mkdir(parents=True, exist_ok=True); shutil.rmtree(own, ignore_errors=True); shutil.copytree(prof, own); shutil.rmtree(prof, ignore_errors=True)
     if bundled and (Path(bundled) / name).is_file(): return Path(bundled) / name
