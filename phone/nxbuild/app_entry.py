@@ -420,6 +420,7 @@ def base_title(keys, game_dir, log):
 
 def run(job_dir):
     job = Job(job_dir)
+    for k in ('DM_GAMES_DIR', 'DM_GAMES_FIRST'): os.environ.pop(k, None)   # the app's Python lives on between builds: the last build's profile folder (deleted by now) must not stay first in this build's search path
     import signal   # the tools install a SIGTERM handler; off the interpreter's main thread that raises, and there is nothing to terminate here anyway
     _sig = signal.signal
     def _safe_signal(num, handler):
