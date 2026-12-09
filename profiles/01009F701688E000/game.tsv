@@ -26,7 +26,8 @@ zip_store	.assets:.dat:.resource:.ress:.metallib
 mem_reserve	0x140000000
 mem_alias	0x118000000
 mem_stack	0x10000000
-app_pool	0xCD500000
+# a Unity game maps its own pools beside StandardAllocator, which reserves the whole pool: with the hardware pool (3.21 GB) the 4.375 GB alias region ran out 1.3 s into the first scene (null allocation at +4.26 GB; docs/reference/memory.md, Sizing the pool and alias region). 2 GB, as Advance Wars 1+2
+app_pool	0x80000000
 # the NPDM declares 16 MB of system resource
 sys_resource	0x1000000
 

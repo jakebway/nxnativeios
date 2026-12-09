@@ -23,15 +23,23 @@ def phone_profile(support, tid):
 
 
 def get(tid, cache, bundled, log, progress=None):
-    """The shell zip for tid (the app's own copy if it has one, else the cached download, else downloaded now), with the game's profile put in place. Returns the shell's path."""
+    """The shell zip for tid (the app's own copy if it has one, else the cached download, else downloaded now), with the game's profile put in place. Returns the shell's path.
+    A small profile (the kind made on a phone) is fetched again every time: a profile that was fixed arrives, and the shell and the profile made on a phone kept from the old one are replaced."""
+    import hashlib, shutil
     tid = tid.upper(); name = f'shell-{tid}.zip'
     c = commit(); d = Path(cache) / (c or 'any'); d.mkdir(parents=True, exist_ok=True)
     prof = Path(os.environ['NXB_UPSTREAM']) / 'dm/games' / tid
     own = phone_profile(Path(cache).parent, tid)
-    if own.parent.is_dir() and (own / 'game.tsv').is_file(): prof = own   # a profile made on a phone is kept outside dm/games (see phone_profile): already in place
+    pz = d / f'profile-{tid}.zip'
+    if not pz.is_file() or pz.stat().st_size < 200_000:   # a profile made on a phone is tiny; a registered game's (its shader tables) never changes within a commit
+        try: _fetch(c, pz.name, pz, tid, log, 'the game profile')
+        except RuntimeError:
+            if not pz.is_file(): raise   # offline: the copy kept from the last time
+    sha = hashlib.sha1(pz.read_bytes()).hexdigest()
+    if (own / 'game.tsv').is_file():
+        if (own / '.zipsha').is_file() and (own / '.zipsha').read_text() == sha: prof = own   # a profile made on a phone, kept outside dm/games (see phone_profile), still the current one
+        else: shutil.rmtree(own, ignore_errors=True)
     if not prof.is_dir():
-        pz = d / f'profile-{tid}.zip'
-        if not pz.is_file(): _fetch(c, pz.name, pz, tid, log, 'the game profile')
         import zipfile
         with zipfile.ZipFile(pz) as zf: zf.extractall(prof.parent)
         if not prof.is_dir(): raise RuntimeError(f'{pz.name} holds no profile for {tid}')
@@ -39,13 +47,15 @@ def get(tid, cache, bundled, log, progress=None):
         try: return not any(l.strip() and not l.startswith(('#', 'package\t')) for l in (d / 'shader_map.tsv').read_text(errors='replace').splitlines())
         except OSError: return False
     if ((prof / '.phone-made').is_file() or empty_map(prof)) and prof != own:   # made on a phone from the game's own files: not a registered profile, so the build fills in its shader tables (the way a game's own provisional profile is) instead of comparing them with empty ones
-        import shutil
         own.parent.mkdir(parents=True, exist_ok=True); shutil.rmtree(own, ignore_errors=True); shutil.copytree(prof, own); shutil.rmtree(prof, ignore_errors=True)
+        (own / '.zipsha').write_text(sha)
     if bundled and (Path(bundled) / name).is_file(): return Path(bundled) / name
-    z = d / name
+    z = d / name; stamp = d / f'shell-{tid}.sha'
+    if z.is_file() and (not stamp.is_file() or stamp.read_text() != sha): z.unlink()   # built from another profile than this one
     if z.is_file() and z.stat().st_size > 1_000_000: return z
     log(f'shell: downloading the player for {tid} (about 17 MB, once)')
     _fetch(c, name, z, tid, log, 'the player', progress)
+    stamp.write_text(sha)
     return z
 
 
