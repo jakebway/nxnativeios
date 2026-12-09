@@ -71,7 +71,7 @@ jobs:
           git clone https://github.com/seedds/nxnative.git upstream
           git -C upstream checkout ${{ needs.list.outputs.commit }}
           git -C upstream apply "$PWD"/patches/*.patch
-          for d in profiles/*/; do [ -d "$d" ] && cp -R "$d" upstream/dm/games/; done   # profiles made on the phone
+          for d in profiles/*/; do [ -d "$d" ] && cp -R "${d%/}" upstream/dm/games/; done   # profiles made on the phone
       - run: command -v xcodegen || brew install xcodegen
       - name: fontTools (make_ext_font.py makes the Nintendo button font)
         run: python3 -c 'import fontTools' 2>/dev/null || python3 -m pip install fonttools || python3 -m pip install --break-system-packages fonttools
