@@ -457,6 +457,7 @@ def run(job_dir):
         keys, game_dir = gather(job, c['inputs'])
         tid = base_title(keys, game_dir, job.log)
         shells = Path(c.get('shell_cache') or Path(c['shells']).parent / 'Shells')
+        profile_out = None
         if tid:
             job.log(f'game: {tid}')
             from . import shells as sh
@@ -465,9 +466,12 @@ def run(job_dir):
             job.set(stage='getting the player')
             z = sh.get(tid, shells, c['shells'], job.log)
             shells = z.parent
+            pp = sh.phone_profile(Path(c.get('shell_cache') or Path(c['shells']).parent / 'Shells').parent, tid)
+            if (pp / 'game.tsv').is_file(): profile_out = str(pp.parent)   # a profile made on a phone: the build reuses it as its provisional profile
         os.environ['NXB_SHELLS'] = str(shells)
+        extra_profile = ['--profile-out', profile_out] if profile_out else []
         o = c.get('options', {})
-        extra = []
+        extra = list(extra_profile)
         if o.get('language'): extra += ['--language', o['language']]
         if o.get('fallback_icon') and os.path.isfile(o['fallback_icon']): extra += ['--fallback-icon', o['fallback_icon']]
         if 'show_fps' in o: extra += ['--show-fps' if o['show_fps'] else '--no-show-fps']

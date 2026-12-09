@@ -17,17 +17,27 @@ def supported(tid):
     return (g / tid.upper()).is_dir() or (lst.is_file() and tid.upper() in lst.read_text().split())
 
 
+def phone_profile(support, tid):
+    """where the profile of a game made on a phone lives (Application Support/Profiles/<title ID>); the build is given the folder as its profile folder"""
+    return Path(support) / 'Profiles' / tid.upper()
+
+
 def get(tid, cache, bundled, log, progress=None):
     """The shell zip for tid (the app's own copy if it has one, else the cached download, else downloaded now), with the game's profile put in place. Returns the shell's path."""
     tid = tid.upper(); name = f'shell-{tid}.zip'
     c = commit(); d = Path(cache) / (c or 'any'); d.mkdir(parents=True, exist_ok=True)
     prof = Path(os.environ['NXB_UPSTREAM']) / 'dm/games' / tid
+    own = phone_profile(Path(cache).parent, tid)
+    if own.parent.is_dir() and (own / 'game.tsv').is_file(): prof = own   # a profile made on a phone is kept outside dm/games (see phone_profile): already in place
     if not prof.is_dir():
         pz = d / f'profile-{tid}.zip'
         if not pz.is_file(): _fetch(c, pz.name, pz, tid, log, 'the game profile')
         import zipfile
         with zipfile.ZipFile(pz) as zf: zf.extractall(prof.parent)
         if not prof.is_dir(): raise RuntimeError(f'{pz.name} holds no profile for {tid}')
+    if (prof / '.phone-made').is_file() and prof != own:   # made on a phone from the game's own files: not a registered profile, so the build fills in its shader tables (the way a game's own provisional profile is) instead of comparing them with empty ones
+        import shutil
+        own.parent.mkdir(parents=True, exist_ok=True); shutil.rmtree(own, ignore_errors=True); shutil.copytree(prof, own); shutil.rmtree(prof, ignore_errors=True)
     if bundled and (Path(bundled) / name).is_file(): return Path(bundled) / name
     z = d / name
     if z.is_file() and z.stat().st_size > 1_000_000: return z
