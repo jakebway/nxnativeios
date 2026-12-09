@@ -4,7 +4,7 @@ name: Builder app IPA
 on:
   workflow_dispatch:
   push:
-    paths: ['app/**', 'phone/**', 'native/Oodle/**', 'tools/mkgameframework.py', 'ci/install_python.py', 'ci/make_variants.py', 'ci/audit_ipa.py', 'ci/make_icon.py', '.github/workflows/app.yml']
+    paths: ['app/**', 'phone/**', 'native/Oodle/**', 'tools/mkgameframework.py', 'ci/install_python.py', 'ci/make_variants.py', 'ci/audit_ipa.py', 'ci/make_icon.py', '.github/workflows/app.yml', 'profiles/**', 'ci/prepare_upstream.sh']
 
 permissions:
   contents: write

@@ -15,7 +15,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [ci/nxnative.commit, patches/**, tools/build_shell.py]
+    paths: [ci/nxnative.commit, patches/**, profiles/**, tools/build_shell.py]
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
           list="${{ inputs.games }}"
           if [ -z "$list" ]; then
             git clone -q --filter=blob:none --no-checkout https://github.com/seedds/nxnative.git up
-            list=$(git -C up ls-tree --name-only "$c" dm/games/ | sed -n 's|^dm/games/\([0-9A-F]\{16\}\)$|\1|p')
+            list=$(git -C up ls-tree --name-only "$c" dm/games/ | sed -n 's|^dm/games/\([0-9A-F]\{16\}\)$|\1|p'; ls profiles 2>/dev/null | grep -E '^[0-9A-F]{16}$' || true)
           fi
           if [ "${{ inputs.force }}" != "true" ]; then   # skip the ones this commit already has
             have=$(git ls-remote --exit-code origin shells-data >/dev/null 2>&1 && { git fetch -q --depth 1 origin shells-data && git ls-tree --name-only FETCH_HEAD "$c/" | sed -n 's|.*/shell-\([0-9A-F]\{16\}\)\.zip$|\1|p'; } || true)
@@ -71,6 +71,7 @@ jobs:
           git clone https://github.com/seedds/nxnative.git upstream
           git -C upstream checkout ${{ needs.list.outputs.commit }}
           git -C upstream apply "$PWD"/patches/*.patch
+          for d in profiles/*/; do [ -d "$d" ] && cp -R "$d" upstream/dm/games/; done   # profiles made on the phone
       - run: command -v xcodegen || brew install xcodegen
       - name: fontTools (make_ext_font.py makes the Nintendo button font)
         run: python3 -c 'import fontTools' 2>/dev/null || python3 -m pip install fonttools || python3 -m pip install --break-system-packages fonttools
