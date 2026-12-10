@@ -1,0 +1,35 @@
+diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
+index 40a3b767..1a8e6de7 100644
+--- a/dm/host/hle_audio.c
++++ b/dm/host/hle_audio.c
+@@ -132,19 +132,24 @@ static void pull(aout *a, uint8_t *dst, uint64_t n) {
+ static int device_channels(const aout *a) { return a->ch == 6 ? 2 : a->ch; }
+ static void pull_device(aout *a, uint8_t *dst, uint64_t bytes) {
+     if (a->ch != 6) { pull(a, dst, bytes); return; }
+-    enum { BLOCK = 128, CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
++    // nxnativeios: the full-weight sum (front + 0.707 centre + 0.707 back + LFE) goes well past full scale when a game fills every channel (Super Mario Sunshine), and hard clipping
++    // there crackles. The sum is scaled to 2/3 and passed through a soft limiter instead: quiet sound keeps its level, loud sound bends instead of breaking up
++    enum { BLOCK = 128 };
+     int16_t scratch[BLOCK * 6], *out = (int16_t *)dst;
+     uint64_t frames = bytes / (2 * sizeof *out);
+     while (frames) {
+         uint64_t n = frames < BLOCK ? frames : BLOCK;
+         pull(a, (uint8_t *)scratch, n * 6 * sizeof *scratch);
+         for (uint64_t i = 0; i < n; i++) {
++            const float *k = (const float[]){1.0f, 0.7071f, 0.25f, 0.7071f}, g = 0.6667f / 32768.f;
+             const int16_t *p = scratch + 6 * i;
+-            int64_t c = (int64_t)p[2] * CC + (int64_t)p[3] * CL;
+-            int64_t l = ((int64_t)p[0] * CF + c + (int64_t)p[4] * CB) >> 15;
+-            int64_t r = ((int64_t)p[1] * CF + c + (int64_t)p[5] * CB) >> 15;
+-            *out++ = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+-            *out++ = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
++            float c = p[2] * k[1] + p[3] * k[2];
++            float lr[2] = {(p[0] * k[0] + c + p[4] * k[3]) * g, (p[1] * k[0] + c + p[5] * k[3]) * g};
++            for (int j = 0; j < 2; j++) {
++                float x = lr[j], ax = x < 0 ? -x : x;
++                if (ax > 0.75f) { float e = ax - 0.75f; ax = 0.75f + 0.25f * e / (0.25f + e); x = x < 0 ? -ax : ax; }   // soft knee above 0.75, approaching 1.0
++                *out++ = (int16_t)(x * 32767.f);
++            }
+         }
+         frames -= n;
+     }
