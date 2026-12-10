@@ -433,11 +433,14 @@ def finish_jit(job, c):
     job.set(stage='reading the recordings', progress=0.05)
     if rec.is_file():   # the recordings folder, compressed in Files
         try:
-            with zipfile.ZipFile(rec) as z: z.extractall(job.dir / 'recordings'); rec = job.dir / 'recordings'
+            with zipfile.ZipFile(rec) as z:   # leave out the Mac's resource-fork copies (__MACOSX/, ._name): they hold no recording
+                z.extractall(job.dir / 'recordings', [n for n in z.namelist() if not n.startswith('__MACOSX/') and not Path(n).name.startswith('._')])
+            rec = job.dir / 'recordings'
         except zipfile.BadZipFile: raise RuntimeError('that file is not a zip. In Files touch and hold the folder named “recordings” and tap Compress, then pick the zip it makes')
         rec.parent.joinpath('recordings.zip').unlink(missing_ok=True)
-    runs = sorted({p.parent for p in rec.rglob('*.jit')})
-    vkruns = sorted({p.parent for p in rec.rglob('*.spv')})
+    real = lambda p: '__MACOSX' not in p.parts and not p.name.startswith('._')
+    runs = sorted({p.parent for p in rec.rglob('*.jit') if real(p)})
+    vkruns = sorted({p.parent for p in rec.rglob('*.spv') if real(p)})
     if not runs and not vkruns: raise RuntimeError('there are no recordings in that folder. Pick the folder named “recordings” in the game\'s folder (On My iPhone → the game)')
     with zipfile.ZipFile(ipa) as z:
         names = z.namelist(); app = next(n.split('/')[1] for n in names if n.startswith('Payload/') and n.count('/') >= 2)
