@@ -153,6 +153,22 @@ def _phone_programs(mod):
         mod.say(f'{g.get("name", g.id)}: its JIT code is recorded on the phone the first times it is played (the player interprets it), then NXnativeiOS makes it fast from the recordings')
         return None
     mod.capture_jit = capture_jit
+    def capture_shaders(repo, d, patched, work, env, logs, g, api):   # the game's run-time shaders: recorded by the player on the phone (patch 0010), not by booting it in a Mac host
+        if api != 'vk': raise mod.BuildError(f'{g.get("name", g.id)} makes its {api.upper()} shaders while it runs, and recording them on the phone is done only for Vulkan games so far')
+        n = mod.PROGRAM_INDEX or 0
+        mod.say(f'[vk-record] program {n} p{n} {g.id} {g.get("name", g.id)}')
+        mod.say(f'{g.get("name", g.id)}: the shaders it makes while it runs are recorded on the phone the first time it is played, then NXnativeiOS makes them into its library')
+        return None
+    mod.capture_shaders = capture_shaders
+    real_vk = mod.build_vk_shaders
+    def build_vk_shaders(py, repo, roots, sh, env, logs, g, **k):   # a game whose every shader is made at run time has no SPIR-V file: an empty library until the recordings fill it
+        try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
+        except mod.BuildError:
+            if not g.table('vk_capture.tsv').is_file(): raise
+            lib = sh / 'ios/vk'; lib.mkdir(parents=True, exist_ok=True)
+            (lib / 'vk_shaders.metallib').write_bytes(b'NXMSL1\n'); (lib / 'vk_shaders.tsv').write_text('# Vulkan shaders: none in the game files; the ones it makes are recorded on the phone (NXnativeiOS)\n')
+            mod.say(f'{g.get("name", g.id)}: no shader files in the game; its shaders come from the recording'); return sh / 'ios'
+    mod.build_vk_shaders = build_vk_shaders
 
 
 class ProfileDone(BaseException):

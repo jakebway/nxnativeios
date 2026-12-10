@@ -432,7 +432,8 @@ def finish_jit(job, c):
     ipa, rec = Path(c['ipa']), Path(c['recordings'])
     job.set(stage='reading the recordings', progress=0.05)
     runs = sorted({p.parent for p in rec.rglob('*.jit')})
-    if not runs: raise RuntimeError('there are no recordings in that folder. Pick the folder named “recordings” in the game\'s folder (On My iPhone → the game)')
+    vkruns = sorted({p.parent for p in rec.rglob('*.spv')})
+    if not runs and not vkruns: raise RuntimeError('there are no recordings in that folder. Pick the folder named “recordings” in the game\'s folder (On My iPhone → the game)')
     with zipfile.ZipFile(ipa) as z:
         names = z.namelist(); app = next(n.split('/')[1] for n in names if n.startswith('Payload/') and n.count('/') >= 2)
         meta = json.loads(z.read(f'Payload/{app}/nxshell.json')) if f'Payload/{app}/nxshell.json' in names else {}
@@ -445,7 +446,9 @@ def finish_jit(job, c):
         if not re.fullmatch(r'p\d+', tag): continue
         prof = f'{base + int(tag[1:]):016X}'
         job.log(f'{tag}: {len(ds)} recording(s): ' + ', '.join(f'{d.name} ({sum(1 for _ in d.glob("*.jit"))} requests)' for d in ds))
-        if len(ds) < 2: raise RuntimeError('only one recording: open the game from its menu a second time, wait for its title screen, close it, then try again (two runs tell which words are addresses)')
+        if len(ds) < 2:
+            if not vkruns: raise RuntimeError('only one recording: open the game from its menu a second time, wait for its title screen, close it, then try again (two runs tell which words are addresses)')
+            job.log(f'{tag}: only one recording, left for later (it needs two)'); continue
         out = job.dir / f'jit-{tag}'; shutil.rmtree(out, ignore_errors=True)
         job.set(stage=f'building the image ({tag})', progress=0.2)
         r = subprocess.run([sys.executable, str(repo / 'dm/tools/jit_capture.py'), '--profile', prof, *map(str, ds), str(out)], capture_output=True, text=True, env=dict(os.environ, DM_GAME=prof))
@@ -453,17 +456,30 @@ def finish_jit(job, c):
         if r.returncode or not (out / 'jit.img').is_file(): raise RuntimeError(f'the recordings could not be turned into an image (jit_capture.py exit {r.returncode}); send log.txt')
         img = out / 'jit.img'; bl = mk.Blob(); sz = img.stat().st_size; bl.add_file(str(img), sz, 0, mk.r16(sz)); secs.append(('__TEXT', f'__dm{tag}_jit', bl))
         extra[f'Payload/{app}/{tag}/jit/jit.tsv'] = out / 'jit.tsv'; extra[f'Payload/{app}/{tag}/jit/jit.out'] = out / 'jit.out'
-    if not secs: raise RuntimeError('no recordings of a program in that folder')
+    for d in vkruns:   # a program's run-time shaders (patch 0010): its library, in the app at msl/<program>/vkrec, which the player loads beside the one in the game files
+        tag = d.name.split('-')[0]
+        if not re.fullmatch(r'p\d+', tag): continue
+        by_tag.setdefault(tag, [])
+        n = sum(1 for _ in d.glob('*.spv')); job.log(f'{tag}: {n} recorded shaders')
+        job.set(stage=f'translating {n:,} recorded shaders ({tag})', progress=0.4)
+        out = job.dir / f'vk-{tag}'; shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
+        r = subprocess.run([sys.executable, str(repo / 'dm/gfx/tools/vk_shaders.py'), str(d), str(out / 'mac'), '--ios', str(out / 'ios')], capture_output=True, text=True, env=dict(os.environ, DM_ALLOW_OTHER_METAL='1'))
+        for l in (r.stdout + r.stderr).splitlines()[-20:]: job.log(l)
+        lib = out / 'ios/vk'
+        if r.returncode or not (lib / 'vk_shaders.metallib').is_file(): raise RuntimeError(f'the recorded shaders could not be translated (vk_shaders.py exit {r.returncode}); send log.txt')
+        for f in ('vk_shaders.metallib', 'vk_shaders.tsv'): extra[f'Payload/{app}/msl/{tag}/vkrec/vk/{f}'] = lib / f
+    if not secs and not any('/vkrec/' in k for k in extra): raise RuntimeError('no recordings of a program in that folder')
     job.set(stage='making the app', progress=0.6)
-    fw = job.dir / 'NXJit.framework'; fw.mkdir(parents=True, exist_ok=True)
-    mk.write_dylib(secs, str(fw / 'NXJit'), 'ios', install_name='@rpath/NXJit.framework/NXJit')
-    (fw / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': f'org.nxnative.jit.{base:016x}', 'CFBundleExecutable': 'NXJit', 'CFBundlePackageType': 'FMWK', 'CFBundleName': 'NXJit',
-        'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0', 'MinimumOSVersion': '26.0', 'CFBundleSupportedPlatforms': ['iPhoneOS']}))
-    extra[f'Payload/{app}/Frameworks/NXJit.framework/NXJit'] = fw / 'NXJit'; extra[f'Payload/{app}/Frameworks/NXJit.framework/Info.plist'] = fw / 'Info.plist'
+    if secs:
+        fw = job.dir / 'NXJit.framework'; fw.mkdir(parents=True, exist_ok=True)
+        mk.write_dylib(secs, str(fw / 'NXJit'), 'ios', install_name='@rpath/NXJit.framework/NXJit')
+        (fw / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': f'org.nxnative.jit.{base:016x}', 'CFBundleExecutable': 'NXJit', 'CFBundlePackageType': 'FMWK', 'CFBundleName': 'NXJit',
+            'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0', 'MinimumOSVersion': '26.0', 'CFBundleSupportedPlatforms': ['iPhoneOS']}))
+        extra[f'Payload/{app}/Frameworks/NXJit.framework/NXJit'] = fw / 'NXJit'; extra[f'Payload/{app}/Frameworks/NXJit.framework/Info.plist'] = fw / 'Info.plist'
     tmp = ipa.with_suffix('.ipa.part')
     with zipfile.ZipFile(ipa) as zin, zipfile.ZipFile(tmp, 'w', allowZip64=True) as zout:
         for zi in zin.infolist():
-            if zi.filename in extra or f'/Frameworks/NXJit.framework/' in zi.filename or any(zi.filename.startswith(f'Payload/{app}/{t}/jit/') for t in by_tag): continue
+            if zi.filename in extra or (secs and '/Frameworks/NXJit.framework/' in zi.filename) or any(zi.filename.startswith(f'Payload/{app}/{t}/jit/') for t in by_tag): continue
             with zin.open(zi) as src, zout.open(zi, 'w', force_zip64=zi.file_size > (1 << 30)) as dst: shutil.copyfileobj(src, dst, 8 << 20)
         for arc, src in extra.items():
             zi = zipfile.ZipInfo.from_file(src, arc); zi.compress_type = zipfile.ZIP_STORED if src.stat().st_size > (1 << 20) else zipfile.ZIP_DEFLATED
@@ -571,8 +587,11 @@ def run(job_dir):
             for l in (job.dir / 'log.txt').read_text(errors='replace').splitlines():
                 m = re.search(r'\[skip\] program \d+ \((.*?)\)', l)
                 if m and m[1] not in ' '.join(notes): notes.append(f'{m[1]} is not in this IPA.')
-                m = re.search(r'\[jit-record\] program (\d+) (p\d+) ([0-9A-Fa-f]{16}) (.*?)(?:"|$)', l)
-                if m and m[2] not in [j['tag'] for j in jit]: jit.append({'program': int(m[1]), 'tag': m[2], 'profile': m[3], 'name': m[4].strip()})
+                m = re.search(r'\[(jit|vk)-record\] program (\d+) (p\d+) ([0-9A-Fa-f]{16}) (.*?)(?:"|$)', l)
+                if m:
+                    e = next((j for j in jit if j['tag'] == m[3]), None)
+                    if not e: e = {'program': int(m[2]), 'tag': m[3], 'profile': m[4], 'name': m[5].strip(), 'kinds': []}; jit.append(e)
+                    if m[1] not in e['kinds']: e['kinds'].append(m[1])
         except OSError: pass
         for j in jit:
             notes.append(f'{j["name"]} needs one more step to run well: open it from the game\'s menu and wait for its title screen (slow, maybe several minutes), then close the game. '
