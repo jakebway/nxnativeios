@@ -14,6 +14,7 @@
 #include "a64_interp.h"
 #include <signal.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdatomic.h>
 #include <sys/ucontext.h>
 
@@ -93,10 +94,19 @@ static int on_trap(ucontext_t *uc) {
 
 static void interp_exit(ictx *c) { __asm__ volatile("mov x0, %0\n .inst 0xd420d420" :: "r"(c) : "x0", "memory"); }
 
+static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
 static void interp_entry(ictx *c) {
-    uint64_t n = 0, k = atomic_fetch_add(&g_entries, 1) + 1;
-    int rc = a64_run(&c->st, g_lo, g_hi, 0, &n);
-    c->runs++; c->steps += n; uint64_t tot = atomic_fetch_add(&g_steps, n) + n;
+    uint64_t n = 0, k = atomic_fetch_add(&g_entries, 1) + 1, all = 0, t0 = now_ms();
+    if (k == 1) LOG("jit interp: the game runs the plugin's code for the first time (code memory +%#llx): interpreting it from now on, slowly", (unsigned long long)(c->st.pc - g_lo));
+    int rc;
+    for (;;) {   // in slices, so a long stay in the code (the emulated game's own loop) still reports its progress
+        rc = a64_run(&c->st, g_lo, g_hi, 200000000ull, &n); all += n; atomic_fetch_add(&g_steps, n);
+        if (rc != A64_LIMIT) break;
+        uint64_t ms = now_ms() - t0;
+        LOG("jit interp: %llu million instructions in this stay (%.0f million a second), at code memory +%#llx", (unsigned long long)(all / 1000000), ms ? all / 1000.0 / ms : 0.0, (unsigned long long)(c->st.pc - g_lo));
+    }
+    n = all;
+    c->runs++; c->steps += n; uint64_t tot = atomic_load(&g_steps);
     if (k <= 4 || !(k & (k - 1))) LOG("jit interp: entry %llu, %llu instructions interpreted in all (this thread: %llu entries)", (unsigned long long)k, (unsigned long long)tot, (unsigned long long)c->runs);
     if (rc == A64_UNSUPPORTED) {
         uint32_t w = *(const uint32_t *)c->st.pc;
