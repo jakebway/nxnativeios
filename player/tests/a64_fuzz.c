@@ -81,7 +81,12 @@ static int native(tstate *t, uint32_t insn) {
 }
 
 static int same(const a64_state *a, const a64_state *b, char *why) {
-    for (int r = 0; r < 32; r++) if (r != 28 && a->x[r] != b->x[r]) { sprintf(why, "%s%d native %#llx interp %#llx", r == 31 ? "sp" : "x", r, (unsigned long long)a->x[r], (unsigned long long)b->x[r]); return 0; }
+#ifdef __APPLE__
+    const int skip18 = 1;   // x18 is Apple's platform register: the kernel may clear it at any context switch, so the native side's value is not the instruction's
+#else
+    const int skip18 = 0;
+#endif
+    for (int r = 0; r < 32; r++) if (r != 28 && !(skip18 && r == 18) && a->x[r] != b->x[r]) { sprintf(why, "%s%d native %#llx interp %#llx", r == 31 ? "sp" : "x", r, (unsigned long long)a->x[r], (unsigned long long)b->x[r]); return 0; }
     if ((a->nzcv & 0xf0000000u) != (b->nzcv & 0xf0000000u)) { sprintf(why, "nzcv native %#x interp %#x", a->nzcv, b->nzcv); return 0; }
     if ((a->fpsr & 0x0800009f) != (b->fpsr & 0x0800009f)) { sprintf(why, "fpsr native %#x interp %#x", a->fpsr, b->fpsr); return 0; }
     for (int r = 0; r < 32; r++) if (memcmp(a->v[r], b->v[r], 16)) {
