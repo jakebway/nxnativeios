@@ -162,12 +162,26 @@ def _phone_programs(mod):
     mod.capture_shaders = capture_shaders
     real_vk = mod.build_vk_shaders
     def build_vk_shaders(py, repo, roots, sh, env, logs, g, **k):   # a game whose every shader is made at run time has no SPIR-V file: an empty library until the recordings fill it
-        try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
-        except mod.BuildError:
-            if not g.table('vk_capture.tsv').is_file(): raise
-            lib = sh / 'ios/vk'; lib.mkdir(parents=True, exist_ok=True)
+        def has_spirv(r):
+            r = Path(r)
+            if r.is_dir():
+                for dp, _, fs in os.walk(r):
+                    for f in fs:
+                        try:
+                            with open(os.path.join(dp, f), 'rb') as fh:
+                                if fh.read(4) == b'\x03\x02\x23\x07': return True
+                        except OSError: pass
+                return False
+            return True   # an image: vk_shaders.py looks inside
+        if not g.table('vk_capture.tsv').is_file() or any(has_spirv(r) for r in roots):
+            try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
+            except mod.BuildError:
+                if not g.table('vk_capture.tsv').is_file(): raise
+        mod.PROG.stage('Vulkan shaders')
+        if True:
+            lib = sh / 'ios/vk'; mod.rmtree(lib); lib.mkdir(parents=True, exist_ok=True)
             (lib / 'vk_shaders.metallib').write_bytes(b'NXMSL1\n'); (lib / 'vk_shaders.tsv').write_text('# Vulkan shaders: none in the game files; the ones it makes are recorded on the phone (NXnativeiOS)\n')
-            mod.say(f'{g.get("name", g.id)}: no shader files in the game; its shaders come from the recording'); return sh / 'ios'
+            mod.say(f'{g.get("name", g.id)}: no shader files in the game; its shaders come from the recording'); mod.PROG.end('recorded on the phone when it is first played'); return sh / 'ios'
     mod.build_vk_shaders = build_vk_shaders
 
 
