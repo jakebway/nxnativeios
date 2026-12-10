@@ -49,6 +49,19 @@ def get(tid, cache, bundled, log, progress=None):
     if ((prof / '.phone-made').is_file() or empty_map(prof)) and prof != own:   # made on a phone from the game's own files: not a registered profile, so the build fills in its shader tables (the way a game's own provisional profile is) instead of comparing them with empty ones
         own.parent.mkdir(parents=True, exist_ok=True); shutil.rmtree(own, ignore_errors=True); shutil.copytree(prof, own); shutil.rmtree(prof, ignore_errors=True)
         (own / '.zipsha').write_text(sha)
+    try:   # a game of several programs (Super Mario 3D All-Stars): each program has a profile of its own, which the build reads too
+        progs = [w.split('=', 1)[1] for l in (prof / 'game.tsv').read_text().splitlines() if l.startswith('programs\t') for w in l.split('\t', 1)[1].split() if '=' in w]
+    except OSError: progs = []
+    for gid in progs:
+        gid = gid.upper(); gp = prof.parent / gid
+        if (gp / 'game.tsv').is_file(): continue
+        sz = d / f'profile-{gid}.zip'
+        if not sz.is_file():
+            log(f'shell: downloading the profile of program {gid}')
+            _fetch(c, sz.name, sz, gid, log, f'the game profile of program {gid}')
+        import zipfile
+        with zipfile.ZipFile(sz) as zf: zf.extractall(prof.parent)
+        if not (gp / 'game.tsv').is_file(): raise RuntimeError(f'{sz.name} holds no profile for {gid}')
     if bundled and (Path(bundled) / name).is_file(): return Path(bundled) / name
     z = d / name; stamp = d / f'shell-{tid}.sha'
     if z.is_file() and (not stamp.is_file() or stamp.read_text() != sha): z.unlink()   # built from another profile than this one
