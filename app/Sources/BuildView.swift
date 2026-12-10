@@ -214,8 +214,14 @@ enum DocPicker {
     private static var holder: Delegate?
 
     static func present(onPick: @escaping ([URL]) -> Void) {
-        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .zip], asCopy: true)
-        p.allowsMultipleSelection = true
+        show(UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .zip], asCopy: true), multiple: true, onPick)
+    }
+    /// A folder (open it in Files and tap Open) or several loose files, used where they are: the caller reads them with security-scoped access (a folder cannot be copied by the picker).
+    static func presentInPlace(folder: Bool, onPick: @escaping ([URL]) -> Void) {
+        show(UIDocumentPickerViewController(forOpeningContentTypes: folder ? [.folder] : [.item, .data], asCopy: false), multiple: !folder, onPick)
+    }
+    private static func show(_ p: UIDocumentPickerViewController, multiple: Bool, _ onPick: @escaping ([URL]) -> Void) {
+        p.allowsMultipleSelection = multiple
         let d = Delegate(onPick); holder = d; p.delegate = d
         var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController
         while let n = top?.presentedViewController { top = n }

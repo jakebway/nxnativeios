@@ -14,7 +14,6 @@ struct IPAsView: View {
     @State private var renaming: IPAFile?
     @State private var newName = ""
     @State private var finishing: IPAFile?
-    @State private var picking = false
     @Environment(BuildEngine.self) private var engine
 
     var body: some View {
@@ -87,15 +86,14 @@ struct IPAsView: View {
                             Label("Do step 2 once more (two recordings are needed).", systemImage: "3.circle.fill")
                         }
                         Section {
-                            Button { picking = true } label: { Label("Choose the recordings folder", systemImage: "folder.fill").frame(maxWidth: .infinity) }
+                            Button { let ipa = f.url; DocPicker.presentInPlace(folder: true) { u in if let u = u.first { finishing = nil; engine.startFinish(ipa: ipa, recordings: [u]) } } } label: { Label("Choose the recordings folder", systemImage: "folder.fill").frame(maxWidth: .infinity) }
                                 .buttonStyle(.borderedProminent)
-                        } footer: { Text("In the next screen go to On My iPhone → the game → select the folder named “recordings” and tap Open. NXnativeiOS then adds the recorded code to this IPA; install it again with FlareStore (your saves stay).") }
+                            Button { let ipa = f.url; DocPicker.presentInPlace(folder: false) { u in if !u.isEmpty { finishing = nil; engine.startFinish(ipa: ipa, recordings: u) } } } label: { Label("Or choose recording files", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
+                                .buttonStyle(.bordered)
+                        } footer: { Text("In the next screen go to On My iPhone → the game, open the folder named “recordings” and tap Open at the bottom. Or choose files: open each run's folder (p1-…) and select all its files. NXnativeiOS then adds the recorded code to this IPA; install it again with FlareStore (your saves stay).") }
                     }
                     .navigationTitle("Make it fast").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Cancel") { finishing = nil } }
-                    .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { r in
-                        if case .success(let u) = r { let ipa = f.url; finishing = nil; engine.startFinish(ipa: ipa, recordings: u) }
-                    }
                 }
             }
             .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {

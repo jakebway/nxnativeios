@@ -141,14 +141,26 @@ final class BuildEngine {
     }
 
     /// "Make <program> fast": the recordings the player made (the folder the person picked, copied here first) turned into the image, added to the IPA (app_entry.finish_jit)
-    func startFinish(ipa: URL, recordings picked: URL) {
+    /// picked: a folder (the recordings folder, or one run's folder) or loose files; files are grouped by the folder they came from, which names the run
+    func startFinish(ipa: URL, recordings picked: [URL]) {
         guard !running else { return }
         let job = Paths.jobs.appendingPathComponent(ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-"))
         try? FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
         let copy = job.appendingPathComponent("recordings")
-        let ok = picked.startAccessingSecurityScopedResource(); defer { if ok { picked.stopAccessingSecurityScopedResource() } }
-        do { try FileManager.default.copyItem(at: picked, to: copy) }
-        catch { status = JobStatus(state: "failed", stage: nil, progress: nil, ipa: nil, error: "Could not read that folder: \(error.localizedDescription)"); tab = 0; return }
+        let fm = FileManager.default
+        let scoped = picked.filter { $0.startAccessingSecurityScopedResource() }; defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+        do {
+            try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+            for u in picked {
+                var isDir: ObjCBool = false; _ = fm.fileExists(atPath: u.path, isDirectory: &isDir)
+                if isDir.boolValue { try fm.copyItem(at: u, to: copy.appendingPathComponent(u.lastPathComponent)) }
+                else {
+                    let d = copy.appendingPathComponent(u.deletingLastPathComponent().lastPathComponent)
+                    try fm.createDirectory(at: d, withIntermediateDirectories: true)
+                    try fm.copyItem(at: u, to: d.appendingPathComponent(u.lastPathComponent))
+                }
+            }
+        } catch { status = JobStatus(state: "failed", stage: nil, progress: nil, ipa: nil, error: "Could not read that folder: \(error.localizedDescription)"); tab = 0; return }
         let cfg: [String: Any] = ["kind": "finish_jit", "ipa": ipa.path, "recordings": copy.path, "ipas": Paths.ipas.path,
                                   "upstream_zip": Paths.resources.appendingPathComponent("nxnative.zip").path, "upstream": Paths.upstream.path, "shells": Paths.resources.appendingPathComponent("shells").path]
         tab = 0
