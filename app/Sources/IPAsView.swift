@@ -36,9 +36,13 @@ struct IPAsView: View {
                         Spacer(minLength: 4)
                         ShareLink(item: f.url) { Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40).background(.tint.opacity(0.15), in: Circle()) }.buttonStyle(.borderless)
                     }
-                    ForEach(jitPrograms(for: f), id: \.name) { p in   // a program that makes its code while it runs: recorded on the phone, then made fast here
+                    let jp = jitPrograms(for: f)   // the programs that make code or shaders while they run: one button adds every recording in recordings.zip, for all of them at once
+                    if !jp.isEmpty {
                         Button { finishing = f } label: {
-                            Label(p.fast ? "Add new recordings to \(p.name)" : "Make \(p.name) fast", systemImage: "bolt.fill").frame(maxWidth: .infinity)
+                            VStack(spacing: 2) {
+                                Label("Make games fast", systemImage: "bolt.fill")
+                                Text(jp.map(\.name).joined(separator: ", ")).font(.caption2).opacity(0.8).lineLimit(2)
+                            }.frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent).tint(.purple).disabled(engine.running)
                     }
@@ -88,7 +92,7 @@ struct IPAsView: View {
                         Section {
                             Button { let ipa = f.url; DocPicker.presentZip { z in finishing = nil; engine.startFinish(ipa: ipa, recordings: z) } } label: { Label("Choose recordings.zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
                                 .buttonStyle(.borderedProminent)
-                        } footer: { Text("First, in Files, open On My iPhone → the game, touch and hold the folder named “recordings” and tap Compress. Then tap the button and pick “recordings.zip” (or Archive.zip). NXnativeiOS adds the recorded code to this IPA; install it again with FlareStore (your saves stay).") }
+                        } footer: { Text("Play each game once or twice first (the more you play, the more gets recorded). Then in Files, open On My iPhone → the game, touch and hold the folder named “recordings” and tap Compress. Then tap the button and pick “recordings.zip” (or Archive.zip). NXnativeiOS adds everything recorded, for every game in it, to this IPA; install it again with FlareStore (your saves stay).") }
                     }
                     .navigationTitle("Make it fast").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Cancel") { finishing = nil } }
