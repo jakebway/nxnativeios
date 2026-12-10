@@ -1,0 +1,19 @@
+diff --git a/dm/ios/Sources/main.m b/dm/ios/Sources/main.m
+index 6d078771..3dd3c731 100644
+--- a/dm/ios/Sources/main.m
++++ b/dm/ios/Sources/main.m
+@@ -156,6 +156,14 @@ static int boot_env(void) {
+     }
+     // Log: the host only writes to stderr; redirect it to Documents/log.txt (the previous one is kept as log.prev.txt), retrieve it from the Files app when something goes wrong
+     NSString *log = [doc stringByAppendingPathComponent:@"log.txt"], *prev = [doc stringByAppendingPathComponent:@"log.prev.txt"];
++    {   // nxnativeios: every earlier run's log is kept in Documents/logs (the last 12, named by when they started), so a program that crashed at once keeps its log after the app is opened again
++        NSString *ld = [doc stringByAppendingPathComponent:@"logs"]; [fm createDirectoryAtPath:ld withIntermediateDirectories:YES attributes:nil error:nil];
++        NSDate *t = [[fm attributesOfItemAtPath:log error:nil] fileCreationDate];
++        if (t) { NSDateFormatter *f = [NSDateFormatter new]; f.dateFormat = @"yyyy-MM-dd HH-mm-ss"; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
++            [fm copyItemAtPath:log toPath:[ld stringByAppendingPathComponent:[NSString stringWithFormat:@"log %@.txt", [f stringFromDate:t]]] error:nil]; }
++        NSArray *old = [[[fm contentsOfDirectoryAtPath:ld error:nil] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'log '"]] sortedArrayUsingSelector:@selector(compare:)];
++        for (NSUInteger i = 0; i + 12 < old.count; i++) [fm removeItemAtPath:[ld stringByAppendingPathComponent:old[i]] error:nil];
++    }
+     [fm removeItemAtPath:prev error:nil]; [fm moveItemAtPath:log toPath:prev error:nil];
+     if (freopen(log.fileSystemRepresentation, "w", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
+     // Environment switch files (for on-device diagnostics: a sideloaded app cannot be given environment variables from outside): one KEY=VALUE per line, # starts a comment; Documents/env.txt takes precedence over dm/env.txt in the bundle (put there by build_ipa.sh's DM_ENV_FILE)
