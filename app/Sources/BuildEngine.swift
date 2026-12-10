@@ -130,7 +130,7 @@ final class BuildEngine {
         }
         let pi = ProcessInfo.processInfo
         if pi.isLowPowerModeEnabled { logTail.append("[RED] Low Power Mode is on: the phone runs at about half speed. Turn it off for a faster build.") }
-        var options: [String: Any] = ["show_fps": showFPS, "keep_build": keepBuild, "fast_build": UserDefaults.standard.object(forKey: "fastBuild") as? Bool ?? true, "small_ipa": UserDefaults.standard.object(forKey: "smallIPA") as? Bool ?? true, "launcher": UserDefaults.standard.bool(forKey: "showLauncher")]
+        var options: [String: Any] = ["show_fps": showFPS, "keep_build": keepBuild, "fast_build": UserDefaults.standard.object(forKey: "fastBuild") as? Bool ?? true, "small_ipa": UserDefaults.standard.object(forKey: "smallIPA") as? Bool ?? true, "launcher": UserDefaults.standard.object(forKey: "showLauncher") as? Bool ?? true]
         if hasIcon { options["fallback_icon"] = iconURL.path }
         if !language.isEmpty { options["language"] = language }
         let cfg: [String: Any] = [

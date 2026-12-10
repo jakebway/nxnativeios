@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(BuildEngine.self) private var engine
     @AppStorage("showFPS") private var showFPS = false
-    @AppStorage("showLauncher") private var showLauncher = false
+    @AppStorage("showLauncher") private var showLauncher = true
     @AppStorage("smallIPA") private var smallIPA = true
     @AppStorage("fastBuild") private var fastBuild = true
     @AppStorage("language") private var language = ""
@@ -28,14 +28,14 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Show frame rate", isOn: $showFPS)
-                    Toggle("Settings screen before the game", isOn: $showLauncher)
+                    Toggle("NXnative start screen", isOn: $showLauncher)
                     Toggle("Small IPA (game files and shaders stay in Files)", isOn: $smallIPA)
                     Toggle("Fast build (skip an optional speed table)", isOn: $fastBuild)
                     Picker("Game language", selection: $language) {
                         ForEach(languages.keys.sorted { (languages[$0] ?? "") < (languages[$1] ?? "") }, id: \.self) { Text(languages[$0] ?? $0).tag($0) }
                     }
                 } header: { Text("Games you build") } footer: {
-                    Text("Off: the game opens straight into its own start, as on a Switch. On: NXnative's settings screen (language, frame rate, graphics options) comes first.")
+                    Text("On: NXnative's start screen (Play, language, frame rate, graphics options) comes first. Off: the game opens straight away.")
                 }
                 Section {
                     Toggle("Keep building in the background", isOn: $keepAlive)
