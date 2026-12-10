@@ -418,6 +418,70 @@ def base_title(keys, game_dir, log):
     return tids[0].upper() if tids else None
 
 
+def finish_jit(job, c):
+    """A game whose program makes code at run time (Super Mario 64 in Super Mario 3D All-Stars) was played on the phone, slowly, with its plugin's code interpreted and every
+    request recorded (Documents/recordings/p<N>-<time>, patch 0009). From those recordings: the image (dm/tools/jit_capture.py), NXJit.framework holding it in signed code, and
+    its tables in the app (<App>/p<N>/jit), added to the IPA the build made. Installed again over the old app (the saves stay), the program serves its code at full speed."""
+    import shutil, zipfile, plistlib
+    from . import cleanup
+    sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent.parent / 'tools')]
+    import mkgameframework as mk
+    from . import shim
+    shim.install(log=job.log)
+    repo = Path(os.environ['NXB_UPSTREAM'])
+    ipa, rec = Path(c['ipa']), Path(c['recordings'])
+    job.set(stage='reading the recordings', progress=0.05)
+    runs = sorted({p.parent for p in rec.rglob('*.jit')})
+    if not runs: raise RuntimeError('there are no recordings in that folder. Pick the folder named “recordings” in the game\'s folder (On My iPhone → the game)')
+    with zipfile.ZipFile(ipa) as z:
+        names = z.namelist(); app = next(n.split('/')[1] for n in names if n.startswith('Payload/') and n.count('/') >= 2)
+        meta = json.loads(z.read(f'Payload/{app}/nxshell.json')) if f'Payload/{app}/nxshell.json' in names else {}
+    base = int(meta.get('game') or c.get('game') or '0', 16)
+    if not base: raise RuntimeError('this IPA does not say which game it is (no nxshell.json): build it again with this version of NXnativeiOS')
+    by_tag = {}
+    for d in runs: by_tag.setdefault(d.name.split('-')[0], []).append(d)
+    secs, extra = [], {}
+    for tag, ds in sorted(by_tag.items()):
+        if not re.fullmatch(r'p\d+', tag): continue
+        prof = f'{base + int(tag[1:]):016X}'
+        job.log(f'{tag}: {len(ds)} recording(s): ' + ', '.join(f'{d.name} ({sum(1 for _ in d.glob("*.jit"))} requests)' for d in ds))
+        if len(ds) < 2: raise RuntimeError('only one recording: open the game from its menu a second time, wait for its title screen, close it, then try again (two runs tell which words are addresses)')
+        out = job.dir / f'jit-{tag}'; shutil.rmtree(out, ignore_errors=True)
+        job.set(stage=f'building the image ({tag})', progress=0.2)
+        r = subprocess.run([sys.executable, str(repo / 'dm/tools/jit_capture.py'), '--profile', prof, *map(str, ds), str(out)], capture_output=True, text=True, env=dict(os.environ, DM_GAME=prof))
+        for l in (r.stdout + r.stderr).splitlines()[-40:]: job.log(l)
+        if r.returncode or not (out / 'jit.img').is_file(): raise RuntimeError(f'the recordings could not be turned into an image (jit_capture.py exit {r.returncode}); send log.txt')
+        img = out / 'jit.img'; bl = mk.Blob(); sz = img.stat().st_size; bl.add_file(str(img), sz, 0, mk.r16(sz)); secs.append(('__TEXT', f'__dm{tag}_jit', bl))
+        extra[f'Payload/{app}/{tag}/jit/jit.tsv'] = out / 'jit.tsv'; extra[f'Payload/{app}/{tag}/jit/jit.out'] = out / 'jit.out'
+    if not secs: raise RuntimeError('no recordings of a program in that folder')
+    job.set(stage='making the app', progress=0.6)
+    fw = job.dir / 'NXJit.framework'; fw.mkdir(parents=True, exist_ok=True)
+    mk.write_dylib(secs, str(fw / 'NXJit'), 'ios', install_name='@rpath/NXJit.framework/NXJit')
+    (fw / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': f'org.nxnative.jit.{base:016x}', 'CFBundleExecutable': 'NXJit', 'CFBundlePackageType': 'FMWK', 'CFBundleName': 'NXJit',
+        'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0', 'MinimumOSVersion': '26.0', 'CFBundleSupportedPlatforms': ['iPhoneOS']}))
+    extra[f'Payload/{app}/Frameworks/NXJit.framework/NXJit'] = fw / 'NXJit'; extra[f'Payload/{app}/Frameworks/NXJit.framework/Info.plist'] = fw / 'Info.plist'
+    tmp = ipa.with_suffix('.ipa.part')
+    with zipfile.ZipFile(ipa) as zin, zipfile.ZipFile(tmp, 'w', allowZip64=True) as zout:
+        for zi in zin.infolist():
+            if zi.filename in extra or f'/Frameworks/NXJit.framework/' in zi.filename or any(zi.filename.startswith(f'Payload/{app}/{t}/jit/') for t in by_tag): continue
+            with zin.open(zi) as src, zout.open(zi, 'w', force_zip64=zi.file_size > (1 << 30)) as dst: shutil.copyfileobj(src, dst, 8 << 20)
+        for arc, src in extra.items():
+            zi = zipfile.ZipInfo.from_file(src, arc); zi.compress_type = zipfile.ZIP_STORED if src.stat().st_size > (1 << 20) else zipfile.ZIP_DEFLATED
+            with open(src, 'rb') as f, zout.open(zi, 'w', force_zip64=True) as dst: shutil.copyfileobj(f, dst, 8 << 20)
+    os.replace(tmp, ipa)
+    cleanup.free_work(job.dir, job.log, 'the image\'s work files')
+    side = ipa.with_suffix('.jit.json'); names = 'it'
+    if side.is_file():
+        sj = json.loads(side.read_text())
+        for j in sj.get('programs', []):
+            if j.get('tag') in by_tag: j['fast'] = True
+        side.write_text(json.dumps(sj)); names = ', '.join(j.get('name', j.get('tag')) for j in sj.get('programs', []))
+    job.set(state='done', stage='done', progress=1.0, ipa=str(ipa), detail='', eta=None, kind='finish',
+            notes=[f'Install this IPA with FlareStore over the one you have (your saves stay). {names} then starts at full speed. If it ever stops at a place it has not been before, send log.txt.'])
+    job.log(f'done: {ipa.name} (with the recorded code)')
+    return 0
+
+
 def run(job_dir):
     job = Job(job_dir)
     for k in ('DM_GAMES_DIR', 'DM_GAMES_FIRST'): os.environ.pop(k, None)   # the app's Python lives on between builds: the last build's profile folder (deleted by now) must not stay first in this build's search path
@@ -446,6 +510,7 @@ def run(job_dir):
     try:
         c = job.cfg
         os.environ['NXB_UPSTREAM'] = str(ensure_upstream(c['upstream_zip'], c['upstream'], job.log))
+        if c.get('kind') == 'finish_jit': return finish_jit(job, c)
         from . import capfix, shim, driver
         capfix.prepare(job.log)
         shim.install(log=job.log)
@@ -500,12 +565,20 @@ def run(job_dir):
         if not o.get('keep_build'): shutil.rmtree(job.dir / 'build', ignore_errors=True); shutil.rmtree(job.dir / 'input', ignore_errors=True)
         if not o.get('keep_build'): cleanup.free_work(job.dir, job.log, 'the build\'s work files')
         job.finish_times()
-        notes = []
+        notes, jit = [], []
         try:
             for l in (job.dir / 'log.txt').read_text(errors='replace').splitlines():
                 m = re.search(r'\[skip\] program \d+ \((.*?)\)', l)
-                if m and m[1] not in ' '.join(notes): notes.append(f'{m[1]} is not in this IPA yet: it makes its code while it runs, which needs the capture step NXnativeiOS does not have yet. Its tile in the menu returns to the menu.')
+                if m and m[1] not in ' '.join(notes): notes.append(f'{m[1]} is not in this IPA.')
+                m = re.search(r'\[jit-record\] program (\d+) (p\d+) ([0-9A-Fa-f]{16}) (.*?)(?:"|$)', l)
+                if m and m[2] not in [j['tag'] for j in jit]: jit.append({'program': int(m[1]), 'tag': m[2], 'profile': m[3], 'name': m[4].strip()})
         except OSError: pass
+        for j in jit:
+            notes.append(f'{j["name"]} needs one more step to run well: open it from the game\'s menu and wait for its title screen (slow, maybe several minutes), then close the game. '
+                         f'Do that twice. Then in IPAs tap “Make {j["name"]} fast”.')
+        side = out / f'{dst.stem}.jit.json'
+        if jit: side.write_text(json.dumps({'programs': jit}))
+        else: side.unlink(missing_ok=True)
         job.set(state='done', stage='done', progress=1.0, ipa=str(dst), detail='', eta=None, notes=notes)
         job.log(f'done: {dst.name}')
         return 0

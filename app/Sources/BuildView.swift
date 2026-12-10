@@ -95,7 +95,7 @@ struct BuildView: View {
                         Label(n, systemImage: "info.circle.fill").font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.leading)
                     }
                     let gf = URL(fileURLWithPath: url.deletingPathExtension().path + " game files", isDirectory: true)
-                    if FileManager.default.fileExists(atPath: gf.path) {
+                    if FileManager.default.fileExists(atPath: gf.path), s.kind != "finish" {
                         NextSteps(game: url.deletingPathExtension().lastPathComponent, files: gf)
                     }
                     if FileManager.default.fileExists(atPath: url.path) {

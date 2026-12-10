@@ -15,7 +15,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [ci/nxnative.commit, patches/**, profiles/**, tools/build_shell.py]
+    paths: [ci/nxnative.commit, patches/**, profiles/**, player/**, tools/build_shell.py]
 
 permissions:
   contents: write
@@ -72,6 +72,7 @@ jobs:
           git -C upstream checkout ${{ needs.list.outputs.commit }}
           git -C upstream apply "$PWD"/patches/*.patch
           for d in profiles/*/; do [ -d "$d" ] && cp -R "${d%/}" upstream/dm/games/; done   # profiles made on the phone
+          cp player/a64_interp.h upstream/dm/host/ && cp player/a64_interp.c upstream/dm/host/hle_jit_a64.c && cp player/hle_jit_interp.c upstream/dm/host/   # the nn::jit interpreter (patch 0009)
       - run: command -v xcodegen || brew install xcodegen
       - name: fontTools (make_ext_font.py makes the Nintendo button font)
         run: python3 -c 'import fontTools' 2>/dev/null || python3 -m pip install fonttools || python3 -m pip install --break-system-packages fonttools
@@ -94,7 +95,7 @@ jobs:
           for i in $(seq 1 12); do
             if git fetch -q --depth 1 origin shells-data; then git checkout -q -f -B shells-data FETCH_HEAD; else git checkout -q --orphan shells-data; fi
             mkdir -p "$c"; cp "$z" "$p" "$c/"
-            echo "${{ github.run_id }}.${{ github.run_attempt }} $(cat "$W"/patches/*.patch | sha1sum | cut -c1-12)" > "$c/shell-$g.id"   # which build this player is: the phone fetches it again when this changes
+            echo "${{ github.run_id }}.${{ github.run_attempt }} $(cat "$W"/patches/*.patch "$W"/player/*.[ch] | sha1sum | cut -c1-12)" > "$c/shell-$g.id"   # which build this player is: the phone fetches it again when this changes
             git add -A; git commit -q -m "shell $g (nxnative $c)" || true
             git push -q origin shells-data && exit 0 || sleep $((RANDOM % 20 + 5))
           done

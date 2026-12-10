@@ -1,0 +1,93 @@
+diff --git a/dm/host/hle_jit.c b/dm/host/hle_jit.c
+--- a/dm/host/hle_jit.c
++++ b/dm/host/hle_jit.c
+@@ -14,6 +14,7 @@
+ #include <unistd.h>
+ #include <fcntl.h>
+ #include <sys/stat.h>
++#include <time.h>
+ 
+ typedef struct { uint64_t offset, size; } jit_range;   // nn::jit::CodeRange: offset and size in the code (rx) or data (ro) memory
+ // The plugin's view of its memory (the JITConfiguration yuzu names): the game's code and data memory, the transfer memory, and the service's own mappings of the first two.
+@@ -50,6 +51,7 @@
+ 
+ static int range_ok(const jit_range *r, uint64_t size) { return r->offset <= size && r->size <= size - r->offset; }
+ 
++void dm_jit_interp_install(uint64_t lo, uint64_t size); void dm_jit_interp_census(const uint8_t *code, uint64_t size, uint64_t off);   // hle_jit_interp.c (nxnativeios)
+ // ---- Capture (Mac, DM_JIT_CAPTURE=<dir>): what the plugin made, for a host that runs no code made at run time (iOS) ----
+ // A request is known by its key: the command, the data with the words that differ from run to run masked (the code offset the game asks for, host addresses: Super Mario 64's
+ // command 4 passes the block's PC, its MIPS word count, the address of those words and the offset), and the SHA-256 of the input buffer (command 4: the block's MIPS words;
+@@ -148,13 +150,18 @@
+ #include <mach/mach.h>
+ #include <mach-o/getsect.h>
+ #include <mach-o/ldsyms.h>
++#include <mach-o/dyld.h>
++#include <dlfcn.h>
+ #endif
+ static void jit_map_image(uint8_t *at, const char *dir) {
+     if (!g_img_size) return;
+ #if TARGET_OS_IPHONE
+     (void)dir; unsigned long z = 0; char sn[17]; const char *tg = getenv("DM_EMBED_TAG");   // an app of several programs tags each one's sections (gen_embed.py --tag)
+     snprintf(sn, sizeof sn, "__dm%s_jit", tg ? tg : "");
++    // nxnativeios: the image is in a framework (NXJit.framework, or NXGame.framework with the game's modules), not in the executable
++    { char fw[1100]; uint32_t bl = sizeof fw - 40; if (!_NSGetExecutablePath(fw, &bl)) { char *sl = strrchr(fw, '/'); if (sl) { strcpy(sl, "/Frameworks/NXJit.framework/NXJit"); if (access(fw, R_OK) == 0 && !dlopen(fw, RTLD_NOW | RTLD_LOCAL)) LOG("[RED] jit: NXJit.framework: %s", dlerror()); } } }
+     const uint8_t *sec = getsectiondata(&_mh_execute_header, "__TEXT", sn, &z);
++    for (uint32_t k = 0; !sec && k < _dyld_image_count(); k++) { z = 0; sec = getsectiondata((const struct mach_header_64 *)_dyld_get_image_header(k), "__TEXT", sn, &z); }
+     if (!sec || z < g_img_size || ((uintptr_t)sec & 0x3fff)) die("jit: the image is not in the executable (__TEXT,%s), or smaller than jit.tsv says", sn);
+     vm_address_t a = (vm_address_t)at; vm_prot_t cur = 0, max = 0;
+     if (vm_remap(mach_task_self(), &a, g_img_size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)sec, FALSE, &cur, &max, VM_INHERIT_NONE) != KERN_SUCCESS || a != (vm_address_t)at || !(cur & VM_PROT_EXECUTE))
+@@ -239,7 +246,18 @@
+     e->plugin = m;
+     uint8_t *rx = NULL;
+ #if TARGET_OS_IPHONE
+-    die("jit::CreateJitEnvironment: iOS runs no code generated at run time");
++    // nxnativeios: iOS runs no code made at run time, so the code memory is read-write only and the code the plugin writes is interpreted (hle_jit_interp.c), slowly. Every request
++    // is captured into Documents/recordings/<program>-<time> (unless DM_JIT_CAPTURE names a folder), from which NXnativeiOS builds the image that serves them at full speed
++    rx = mmap(NULL, rx_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++    if (rx == MAP_FAILED) die("jit: code memory of %#llx bytes failed", (unsigned long long)rx_size);
++    dm_jit_interp_install((uint64_t)rx, rx_size);
++    if (!getenv("DM_JIT_CAPTURE") && getenv("HOME")) {
++        char d[1024]; snprintf(d, sizeof d, "%s/Documents/recordings", getenv("HOME")); mkdir(d, 0755);
++        const char *tg = getenv("DM_EMBED_TAG"); size_t l = strlen(d);
++        snprintf(d + l, sizeof d - l, "/%s-%ld", tg && *tg ? tg : "game", (long)time(NULL)); mkdir(d, 0755);
++        setenv("DM_JIT_CAPTURE", d, 1);
++        LOG("jit: recording the plugin's code into %s (NXnativeiOS makes it run at full speed from these recordings)", d);
++    }
+ #else
+     rx = mmap(NULL, rx_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+     if (rx == MAP_FAILED) die("jit: MAP_JIT mapping of %#llx bytes failed", (unsigned long long)rx_size);
+@@ -366,6 +384,9 @@
+     if (!w && !ret && o0.size) {
+         if (!range_ok(&o0, e->rx_size)) die("jit::GenerateCode: the plugin returned code range %#llx + %#llx beyond the code memory", (unsigned long long)o0.offset, (unsigned long long)o0.size);
+         sys_icache_invalidate((void *)(e->rx + o0.offset), o0.size);
++#if TARGET_OS_IPHONE
++        dm_jit_interp_census((const uint8_t *)(e->rx + o0.offset), o0.size, o0.offset);
++#endif
+     }
+     uint64_t dt = now_ns() - t0; unsigned c = cmd < 8 ? (unsigned)cmd : 0;
+     uint64_t k = ++e->ncalls[c]; e->nbytes[c] += o0.size; e->ns[c] += dt;
+diff --git a/dm/host/loader.c b/dm/host/loader.c
+--- a/dm/host/loader.c
++++ b/dm/host/loader.c
+@@ -1,5 +1,6 @@
+ // Multi-module loading (playing the role of Horizon's rtld): mapping, claiming thread slots, gate registration, cross-module relocation, take-over by name, segment permissions.
+ // The code area (original text and patch area) is set to read-only+execute as soon as it is copied in, and from then on the loader only writes data: on iOS these two blocks must be embedded as is as signed code segments.
++#include <mach-o/dyld.h>
+ #include "dm.h"
+ #include <TargetConditionals.h>
+ #include <fcntl.h>
+@@ -674,6 +675,14 @@
+             strlcat(dir, "/jit", sizeof dir);
+             char t[1100]; snprintf(t, sizeof t, "%s/jit.tsv", dir); if (access(t, R_OK)) dir[0] = 0;
+         }
++        if (!dir[0]) {   // nxnativeios: the game files are in Documents, the image's tables in the app (<App>/<program>/jit, beside NXJit.framework)
++            char exe[1024]; uint32_t bl = sizeof exe; const char *tg = getenv("DM_EMBED_TAG");
++            if (!_NSGetExecutablePath(exe, &bl)) {
++                char *sl = strrchr(exe, '/'); if (sl) *sl = 0;
++                snprintf(dir, sizeof dir, "%s/%s%sjit", exe, tg && *tg ? tg : "", tg && *tg ? "/" : "");
++                char t[1100]; snprintf(t, sizeof t, "%s/jit.tsv", dir); if (access(t, R_OK)) dir[0] = 0;
++            }
++        }
+ #endif
+     }
+     return dir[0] ? dir : NULL;

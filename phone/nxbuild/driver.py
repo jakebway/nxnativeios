@@ -128,9 +128,10 @@ def _trace_steps(mod):
 
 
 def _phone_programs(mod):
-    """A game of several programs (Super Mario 3D All-Stars) on the phone. A program whose code comes through nn::jit (its profile's jit_key_data: Super Mario 64) needs its plugin's output
-    captured by booting it in the Mac host (capture_jit), which a phone cannot do yet: it is left out, and the launcher's tile for it comes back to the launcher (main.m: "program N is not in
-    this app"). Every program's game files go beside the IPA (DM_PROGRAMS_SEPARATE, patches 0007 / 0008)."""
+    """A game of several programs (Super Mario 3D All-Stars) on the phone: every program's game files go beside the IPA (DM_PROGRAMS_SEPARATE, patches 0007 / 0008).
+    A program whose code comes through nn::jit (its profile's jit_key_data: Super Mario 64) has its plugin's output captured by booting it in the Mac host (capture_jit), which a phone
+    cannot do: here the program goes into the IPA without the image. On the phone the player interprets the plugin's code instead (patch 0009, slow) and records every request into
+    Documents/recordings; NXnativeiOS then builds the image from those recordings (app_entry.finish_jit) and the program runs at full speed. NXB_JIT_PROGRAMS=0 leaves such a program out."""
     os.environ['DM_PROGRAMS_SEPARATE'] = '1'
     def other_programs(args, g, first=None):
         runs = {}
@@ -138,16 +139,20 @@ def _phone_programs(mod):
             import game as gamemod
             try: pg = gamemod.load(gid)
             except Exception: pg = None
-            if pg is not None and pg.get('jit_key_data', '') and os.environ.get('NXB_JIT_PROGRAMS') != '1':
-                mod.say(f'[skip] program {n} ({pg.get("name", gid)}): it makes its code while it runs (nn::jit), which the phone cannot capture yet; the app is built without it, '
-                        f'and its tile in the game\'s menu returns to the menu')
-                continue
+            if pg is not None and pg.get('jit_key_data', ''):
+                if os.environ.get('NXB_JIT_PROGRAMS') == '0':
+                    mod.say(f'[skip] program {n} ({pg.get("name", gid)}): it makes its code while it runs (nn::jit); left out (NXB_JIT_PROGRAMS=0)'); continue
+                mod.say(f'[jit-record] program {n} p{n} {gid} {pg.get("name", gid)}')
             mod.say(f'==== program {n}')
             sub = types.SimpleNamespace(**vars(args)); sub.program, sub.in_programs = int(n), first or {}
             runs[int(n)] = mod.main(sub)
         mod.PROGRAM_INDEX = 0
         return runs
     mod.other_programs = other_programs
+    def capture_jit(py, repo, d, patched, work, env, logs, g):
+        mod.say(f'{g.get("name", g.id)}: its JIT code is recorded on the phone the first times it is played (the player interprets it), then NXnativeiOS makes it fast from the recordings')
+        return None
+    mod.capture_jit = capture_jit
 
 
 class ProfileDone(BaseException):

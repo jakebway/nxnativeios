@@ -16,6 +16,7 @@ struct JobStatus: Decodable {
     var free_gb: Double?   // free space on the phone now
     var used_gb: Double?   // what this build has taken so far
     var notes: [String]?   // what the user should know about the finished IPA (a part left out, ...)
+    var kind: String?      // "finish": the recordings were added to an IPA (no new game files to move)
 }
 
 /// The phone's storage, as the screens show it.
@@ -136,6 +137,25 @@ final class BuildEngine {
             "inputs": picked.map(\.path), "ipas": Paths.ipas.path, "shells": Paths.resources.appendingPathComponent("shells").path, "shell_cache": Paths.support.appendingPathComponent("Shells").path,
             "upstream_zip": Paths.resources.appendingPathComponent("nxnative.zip").path, "upstream": Paths.upstream.path, "options": options,
         ]
+        launch(job, cfg)
+    }
+
+    /// "Make <program> fast": the recordings the player made (the folder the person picked, copied here first) turned into the image, added to the IPA (app_entry.finish_jit)
+    func startFinish(ipa: URL, recordings picked: URL) {
+        guard !running else { return }
+        let job = Paths.jobs.appendingPathComponent(ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-"))
+        try? FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+        let copy = job.appendingPathComponent("recordings")
+        let ok = picked.startAccessingSecurityScopedResource(); defer { if ok { picked.stopAccessingSecurityScopedResource() } }
+        do { try FileManager.default.copyItem(at: picked, to: copy) }
+        catch { status = JobStatus(state: "failed", stage: nil, progress: nil, ipa: nil, error: "Could not read that folder: \(error.localizedDescription)"); tab = 0; return }
+        let cfg: [String: Any] = ["kind": "finish_jit", "ipa": ipa.path, "recordings": copy.path, "ipas": Paths.ipas.path,
+                                  "upstream_zip": Paths.resources.appendingPathComponent("nxnative.zip").path, "upstream": Paths.upstream.path, "shells": Paths.resources.appendingPathComponent("shells").path]
+        tab = 0
+        launch(job, cfg)
+    }
+
+    private func launch(_ job: URL, _ cfg: [String: Any]) {
         try? JSONSerialization.data(withJSONObject: cfg, options: .prettyPrinted).write(to: job.appendingPathComponent("job.json"))
         jobDir = job; running = true; startedAt = .now; status = JobStatus(state: "running", stage: "starting", progress: 0); logTail = []
         BackgroundKeeper.shared.begin(notes: job.appendingPathComponent("log.txt"))   // in the log itself, so a shared log shows them

@@ -1,0 +1,20 @@
+name: Interpreter (Apple CPU)
+
+# The nn::jit interpreter (player/a64_interp.c) against a real Apple CPU: random instructions of every class it implements run natively and interpreted, and the results must match.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['player/**', '.github/workflows/interp.yml']
+
+jobs:
+  fuzz:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: clang -O2 -Wall -o a64_fuzz player/tests/a64_fuzz.c player/tests/a64_stub.S player/a64_interp.c
+      - run: ./a64_fuzz 20000
+      - name: The hand-over between native and interpreted code (fault, interpret, trap), on Apple's signal frames
+        run: |
+          cd player && clang -O1 -DA64_GLUE_TEST -I. -o ../glue tests/glue_test.c tests/glue_code.S hle_jit_interp.c a64_interp.c && cd .. && ./glue
