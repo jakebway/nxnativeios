@@ -1,8 +1,16 @@
 diff --git a/dm/host/hle_jit.c b/dm/host/hle_jit.c
-index c05488cc..a7187385 100644
+index c05488cc..76accd39 100644
 --- a/dm/host/hle_jit.c
 +++ b/dm/host/hle_jit.c
-@@ -204,6 +204,100 @@ static void jit_capture(jit_env *e, uint64_t cmd, const void *in, size_t in_size
+@@ -15,6 +15,7 @@
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <time.h>
++#include <errno.h>
+ 
+ typedef struct { uint64_t offset, size; } jit_range;   // nn::jit::CodeRange: offset and size in the code (rx) or data (ro) memory
+ // The plugin's view of its memory (the JITConfiguration yuzu names): the game's code and data memory, the transfer memory, and the service's own mappings of the first two.
+@@ -204,6 +205,101 @@ static void jit_capture(jit_env *e, uint64_t cmd, const void *in, size_t in_size
      static int n; if (n++ < 64) LOG("jit capture: command %llu → %s (%llu bytes of code)", (unsigned long long)cmd, key, (unsigned long long)o0->size);
  }
  
@@ -12,7 +20,7 @@ index c05488cc..a7187385 100644
 +// goes to it too, so its state stays the one the image's requests were made in, and a request the image lacks is made by it. The code memory past the image's last whole page is
 +// the plugin's own memory mapped at the game's address, read-write only, so the code it makes there is interpreted (hle_jit_interp.c) and branches into the image run natively.
 +// Each request it makes is recorded (Documents/recordings), so Make games fast adds it to the image
-+static jit_env *g_hyb; static uint64_t g_hyb_next;
++static jit_env *g_hyb; static uint64_t g_hyb_next, g_hyb_scratch;
 +static void jit_hybrid_start(jit_env *e, const uint64_t *plug, uint8_t *base, uint64_t rx_size) {
 +    const uint8_t *nro = NULL; uint64_t nro_size = 0;
 +    for (int k = 0; k < 2; k++) { const uint8_t *b = (const uint8_t *)plug[2 * k]; if (b && plug[2 * k + 1] >= 0x80 && !memcmp(b + 0x10, "NRO0", 4)) { nro = b; nro_size = plug[2 * k + 1]; } }
@@ -21,18 +29,17 @@ index c05488cc..a7187385 100644
 +    uint8_t sha[32]; CC_SHA256(nro, n, sha);
 +    module_t *m = nro_find(sha);
 +    if (!m) { LOG("[RED] jit: the plugin is not among the app's modules: a request the image lacks cannot be made"); return; }
-+    uint64_t end = 0; for (int i = 0; i < g_nreq; i++) if (g_req[i].code_off + g_req[i].code_size > end) end = g_req[i].code_off + g_req[i].code_size;
-+    uint64_t lo = end & ~0x3fffull;
-+    uint8_t *s = mmap(NULL, rx_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
++    // The plugin writes through sys_rx, which it reads from the configuration every call: requests the image serves go to a scratch view of its own (its state follows the game's),
++    // requests the image lacks straight into the game's code memory past the image, which is read-write only there (the image's own pages are signed code and stay as they are)
++    uint64_t lo = (g_img_size + 0x3fff) & ~0x3fffull;
++    uint8_t *s = mmap(NULL, rx_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 +    if (s == MAP_FAILED) { LOG("[RED] jit: no memory for the plugin's view of the code memory"); return; }
-+    if (lo < g_img_size) memcpy(s + lo, base + lo, g_img_size - lo);   // the image's last part page: still there, now interpreted
-+    vm_address_t a = (vm_address_t)(base + lo); vm_prot_t cur = 0, mx = 0;
-+    if (vm_remap(mach_task_self(), &a, rx_size - lo, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)(s + lo), FALSE, &cur, &mx, VM_INHERIT_NONE) != KERN_SUCCESS || a != (vm_address_t)(base + lo)) {
-+        LOG("[RED] jit: cannot map the plugin's code memory at the game's address"); munmap(s, rx_size); return;
++    if (lo >= rx_size || mmap(base + lo, rx_size - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) != base + lo) {
++        LOG("[RED] jit: cannot map the code memory past the image (errno %d)", errno); munmap(s, rx_size); return;
 +    }
 +    jit_env *h = calloc(1, sizeof *h); pthread_mutex_init(&h->mu, NULL);
 +    h->plugin = m; h->rx = e->rx; h->rx_size = rx_size; h->ro = e->ro; h->ro_size = e->ro_size;
-+    h->cfg = e->cfg; h->cfg.sys_rx = (jit_range){(uint64_t)s, rx_size};
++    h->cfg = e->cfg; h->cfg.sys_rx = (jit_range){(uint64_t)s, rx_size}; g_hyb_scratch = (uint64_t)s;
 +    nro_load_alone(m);
 +    void *gv = module_sym(m, "nnjitpluginGetVersion"), *rb = module_sym(m, "nnjitpluginResolveBasicSymbols"), *sd = module_sym(m, "nnjitpluginSetupDiagnostics"),
 +         *cf = module_sym(m, "nnjitpluginConfigure"), *op = module_sym(m, "nnjitpluginOnPrepared");
@@ -51,7 +58,7 @@ index c05488cc..a7187385 100644
 +        snprintf(d + l, sizeof d - l, "/%s-%ld", tg && *tg ? tg : "game", (long)time(NULL)); mkdir(d, 0755);
 +        setenv("DM_JIT_CAPTURE", d, 1);
 +    }
-+    g_hyb = h; g_hyb_next = end;
++    g_hyb = h; g_hyb_next = lo;
 +    LOG("jit: the plugin %s runs beside the image: requests the image lacks are made by it at code memory +%#llx and up (interpreted, recorded into %s)", m->name, (unsigned long long)lo,
 +        getenv("DM_JIT_CAPTURE") ? getenv("DM_JIT_CAPTURE") : "nowhere");
 +}
@@ -74,7 +81,9 @@ index c05488cc..a7187385 100644
 +    jit_range c0 = {y, y <= e->rx_size ? e->rx_size - y : 0};
 +    uint64_t t0 = now_ns();
 +    pthread_mutex_lock(&h->mu);
++    h->cfg.sys_rx = (jit_range){e->rx, e->rx_size};   // this one is written where the game runs it
 +    uint64_t w = h->gen(&ret, &o0, &o1, &h->cfg, cmd, in, in_size, &c0, c1_in, d32, data_size, out, out_size);
++    h->cfg.sys_rx = (jit_range){g_hyb_scratch, e->rx_size};
 +    if (!w && !ret && o0.size) {
 +        if (!range_ok(&o0, e->rx_size)) die("jit::GenerateCode: the plugin returned code range %#llx + %#llx beyond the code memory", (unsigned long long)o0.offset, (unsigned long long)o0.size);
 +        dm_jit_interp_census((const uint8_t *)(e->rx + o0.offset), o0.size, o0.offset);
@@ -103,7 +112,7 @@ index c05488cc..a7187385 100644
  HLE_FORCE("_ZN2nn3jit10InitializeEv", "connects to the jit service; the host runs the plugin itself", void, h_jit_Initialize, void) { LOG("init takeover: jit::Initialize (no-op)"); }
  HLE_FORCE("_ZN2nn3jit8FinalizeEv", "Initialize opened no session", void, h_jit_Finalize, void) { }
  
-@@ -230,6 +324,9 @@ HLE_FORCE("_ZN2nn3jit20CreateJitEnvironmentEPNS0_9JitHandleERKNS0_27JitEnvironme
+@@ -230,6 +326,9 @@ HLE_FORCE("_ZN2nn3jit20CreateJitEnvironmentEPNS0_9JitHandleERKNS0_27JitEnvironme
          *out = e; g_jit_env = e;
          LOG("jit::CreateJitEnvironment: served from %s: code memory %p + %#llx (the image's first %#llx bytes), data memory %p + %#llx", serve, base, (unsigned long long)rx_size,
              (unsigned long long)g_img_size, ro, (unsigned long long)ro_size);
@@ -113,7 +122,7 @@ index c05488cc..a7187385 100644
          return 0;
      }
      // The NRO is one of the two buffers (the NRR the other; Super Mario 64 passes the NRR first)
-@@ -351,6 +448,12 @@ static int jit_serve(jit_env *e, jit_range *c0_out, jit_range *c1_out, uint64_t
+@@ -351,6 +450,12 @@ static int jit_serve(jit_env *e, jit_range *c0_out, jit_range *c1_out, uint64_t
  
  // Control(handle, command, in, in_size, out, out_size): the plugin's return value (the SDK aborts when the service fails; the plugin's wrapper fails only without a Control)
  HLE_FORCE("_ZN2nn3jit7ControlENS0_9JitHandleEmPKvmPvm", "the plugin's nnjitpluginControl", int, h_jit_Control, jit_env *e, uint64_t cmd, const void *in, size_t in_size, void *out, size_t out_size) {
@@ -126,7 +135,7 @@ index c05488cc..a7187385 100644
      if (!e->plugin) { LOG("jit::Control command %llu: served (the plugin does not run; its state is in the image)", (unsigned long long)cmd); (void)in; (void)in_size; (void)out; (void)out_size; return 0; }
      if (!e->ctl) die("jit::Control: the plugin has no nnjitpluginControl");
      int ret = -1;
-@@ -371,6 +474,9 @@ HLE_FORCE("_ZN2nn3jit12GenerateCodeEPNS0_9CodeRangeES2_NS0_9JitHandleEmPKvmRKS1_
+@@ -371,6 +476,9 @@ HLE_FORCE("_ZN2nn3jit12GenerateCodeEPNS0_9CodeRangeES2_NS0_9JitHandleEmPKvmRKS1_
      uint8_t d32[32] = {0}; memcpy(d32, data, data_size < 32 ? data_size : 32);
      jit_range o0 = {0}, o1 = {0};
      int ret = -1;
