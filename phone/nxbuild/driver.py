@@ -153,9 +153,10 @@ def _phone_programs(mod):
         mod.say(f'{g.get("name", g.id)}: its JIT code is recorded on the phone the first times it is played (the player interprets it), then NXnativeiOS makes it fast from the recordings')
         return None
     mod.capture_jit = capture_jit
+    recording = set()   # the profiles whose run-time shaders are recorded on the phone (a derived profile has no vk_capture.tsv, so this, not the table, says it)
     def capture_shaders(repo, d, patched, work, env, logs, g, api):   # the game's run-time shaders: recorded by the player on the phone (patch 0010), not by booting it in a Mac host
         if api != 'vk': raise mod.BuildError(f'{g.get("name", g.id)} makes its {api.upper()} shaders while it runs, and recording them on the phone is done only for Vulkan games so far')
-        n = mod.PROGRAM_INDEX or 0
+        n = mod.PROGRAM_INDEX or 0; recording.add(g.id)
         mod.say(f'[vk-record] program {n} p{n} {g.id} {g.get("name", g.id)}')
         mod.say(f'{g.get("name", g.id)}: the shaders it makes while it runs are recorded on the phone the first time it is played, then NXnativeiOS makes them into its library')
         return None
@@ -173,10 +174,11 @@ def _phone_programs(mod):
                         except OSError: pass
                 return False
             return False   # an image: vk_shaders.py reads folders only (it found nothing in Super Mario Sunshine's)
-        if not g.table('vk_capture.tsv').is_file() or any(has_spirv(r) for r in roots):
+        rec = g.id in recording or g.table('vk_capture.tsv').is_file()
+        if not rec or any(has_spirv(r) for r in roots):
             try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
             except Exception:
-                if not g.table('vk_capture.tsv').is_file(): raise
+                if not rec: raise
         mod.PROG.stage('Vulkan shaders')
         if True:
             lib = sh / 'ios/vk'; mod.rmtree(lib); lib.mkdir(parents=True, exist_ok=True)
