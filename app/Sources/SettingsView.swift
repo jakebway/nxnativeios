@@ -2,7 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(BuildEngine.self) private var engine
-    @AppStorage("showFPS") private var showFPS = true
+    @AppStorage("showFPS") private var showFPS = false
+    @AppStorage("showLauncher") private var showLauncher = false
     @AppStorage("smallIPA") private var smallIPA = true
     @AppStorage("fastBuild") private var fastBuild = true
     @AppStorage("language") private var language = ""
@@ -25,13 +26,16 @@ struct SettingsView: View {
                 } header: { Text("Keys") } footer: {
                     Text("Pick prod.keys once; it is saved on this phone and never leaves it. title.keys is optional (most .nsp files carry their own), and one .zip holding both works too. Switch 2 games (.nup) need no keys.")
                 }
-                Section("Games you build") {
+                Section {
                     Toggle("Show frame rate", isOn: $showFPS)
+                    Toggle("Settings screen before the game", isOn: $showLauncher)
                     Toggle("Small IPA (game files and shaders stay in Files)", isOn: $smallIPA)
                     Toggle("Fast build (skip an optional speed table)", isOn: $fastBuild)
                     Picker("Game language", selection: $language) {
                         ForEach(languages.keys.sorted { (languages[$0] ?? "") < (languages[$1] ?? "") }, id: \.self) { Text(languages[$0] ?? $0).tag($0) }
                     }
+                } header: { Text("Games you build") } footer: {
+                    Text("Off: the game opens straight into its own start, as on a Switch. On: NXnative's settings screen (language, frame rate, graphics options) comes first.")
                 }
                 Section {
                     Toggle("Keep building in the background", isOn: $keepAlive)

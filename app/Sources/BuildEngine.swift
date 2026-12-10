@@ -47,7 +47,7 @@ final class BuildEngine {
     private var jobDir: URL?
     private var timer: Timer?
 
-    private var showFPS: Bool { UserDefaults.standard.object(forKey: "showFPS") as? Bool ?? true }
+    private var showFPS: Bool { UserDefaults.standard.object(forKey: "showFPS") as? Bool ?? false }
     private var language: String { UserDefaults.standard.string(forKey: "language") ?? "" }
     private var keepBuild: Bool { false }   // the work files (extracted game, rewritten code, shaders) are deleted as soon as the build ends: only the IPA stays
 
@@ -130,7 +130,7 @@ final class BuildEngine {
         }
         let pi = ProcessInfo.processInfo
         if pi.isLowPowerModeEnabled { logTail.append("[RED] Low Power Mode is on: the phone runs at about half speed. Turn it off for a faster build.") }
-        var options: [String: Any] = ["show_fps": showFPS, "keep_build": keepBuild, "fast_build": UserDefaults.standard.object(forKey: "fastBuild") as? Bool ?? true, "small_ipa": UserDefaults.standard.object(forKey: "smallIPA") as? Bool ?? true]
+        var options: [String: Any] = ["show_fps": showFPS, "keep_build": keepBuild, "fast_build": UserDefaults.standard.object(forKey: "fastBuild") as? Bool ?? true, "small_ipa": UserDefaults.standard.object(forKey: "smallIPA") as? Bool ?? true, "launcher": UserDefaults.standard.bool(forKey: "showLauncher")]
         if hasIcon { options["fallback_icon"] = iconURL.path }
         if !language.isEmpty { options["language"] = language }
         let cfg: [String: Any] = [

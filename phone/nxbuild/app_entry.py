@@ -545,6 +545,7 @@ def run(job_dir):
         if 'show_fps' in o: extra += ['--show-fps' if o['show_fps'] else '--no-show-fps']
         if o.get('small_ipa', True): extra += ['--romfs', 'separate', '--keep-extracted']   # the game files stay out of the IPA (a 36 GB IPA cannot be signed or installed): the app takes romfs.img from its Files folder
         os.environ['NXB_FAST'] = '1' if o.get('fast_build', True) else '0'
+        os.environ['NXB_LAUNCHER'] = '1' if o.get('launcher') else '0'   # off: the game starts straight away, as on a Switch (assemble.py writes DM_LAUNCHER=0 into dm/env.txt)
         job.set(stage='building')
         rc = driver.build(game_dir, keys, None, job.dir, log=job.log, extra=extra)
         ipas = sorted(job.dir.glob('*.ipa'), key=lambda p: p.stat().st_mtime)

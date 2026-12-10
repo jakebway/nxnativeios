@@ -181,7 +181,10 @@ def assemble(out_ipa, log=None):
         _say(log, 'game files: left out of the IPA; they go in the game files folder beside it (' + ', '.join(a for a, _ in hand) + ')')
     # DLC
     if e.get('AOC') and Path(e['AOC']).is_dir(): _copy(e['AOC'], app / 'aoc')
-    if e.get('DM_ENV_FILE') and Path(e['DM_ENV_FILE']).is_file(): shutil.copyfile(e['DM_ENV_FILE'], app / 'dm/env.txt')
+    env_lines = Path(e['DM_ENV_FILE']).read_text().splitlines() if e.get('DM_ENV_FILE') and Path(e['DM_ENV_FILE']).is_file() else []
+    if e.get('NXB_LAUNCHER', '0') != '1' and not any(l.startswith('DM_LAUNCHER=') for l in env_lines):   # as on a Switch: no settings screen, the game starts at once (DM_LAUNCHER=1 in Documents/env.txt brings it back)
+        env_lines.append('# NXnativeiOS: the game starts at once, as on a Switch (DM_LAUNCHER=1 in Documents/env.txt shows the settings screen)'); env_lines.append('DM_LAUNCHER=0')
+    if env_lines: (app / 'dm').mkdir(parents=True, exist_ok=True); (app / 'dm/env.txt').write_text('\n'.join(env_lines) + '\n')
     # Info.plist, as project.yml / build_ipa.sh set it
     ip = app / 'Info.plist'; info = plistlib.loads(ip.read_bytes())
     # the packed language is the launcher's default for the Game language row (build_ipa.sh: "the game has no <lang>; packing <first>"), so the screen and the Info.plist agree
