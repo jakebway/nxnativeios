@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <stdatomic.h>
+#include <unistd.h>
 #include <sys/ucontext.h>
 
 void crash_set_trap_hook(int (*fn)(ucontext_t *uc));
@@ -79,6 +80,8 @@ static int on_fault(void *addr, int is_write, void *uc_) {
     pthread_t me = pthread_self(); ictx *c = NULL; int n = atomic_load(&g_nctx);
     for (int k = 0; k < n && k < NCTX; k++) if (atomic_load(&g_ctx[k].owner) == me) { c = &g_ctx[k]; break; }
     if (!c) { int k = atomic_fetch_add(&g_nctx, 1); if (k >= NCTX) return 0; c = &g_ctx[k]; atomic_store(&c->owner, me); }
+    static _Atomic int said;   // async-signal-safe: written straight to the log, so a run that dies right after still shows that the hand-over began
+    if (!atomic_exchange(&said, 1)) { static const char m[] = "[dm] jit interp: the game branched into the plugin's code; the fault reached the interpreter's hand-over\n"; if (write(2, m, sizeof m - 1) < 0) {} }
     uc_get(uc, &c->st);
     // Resume in interp_entry, below the code's stack (it has no red zone to keep, but leave room anyway)
     uc_call(uc, (uint64_t)(uintptr_t)interp_entry, (c->st.x[31] - 512) & ~15ull, (uint64_t)c);

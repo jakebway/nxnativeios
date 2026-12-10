@@ -1,0 +1,138 @@
+diff --git a/dm/host/hle_jit.c b/dm/host/hle_jit.c
+index c05488cc..a7187385 100644
+--- a/dm/host/hle_jit.c
++++ b/dm/host/hle_jit.c
+@@ -204,6 +204,100 @@ static void jit_capture(jit_env *e, uint64_t cmd, const void *in, size_t in_size
+     static int n; if (n++ < 64) LOG("jit capture: command %llu → %s (%llu bytes of code)", (unsigned long long)cmd, key, (unsigned long long)o0->size);
+ }
+ 
++#if TARGET_OS_IPHONE
++// nxnativeios: requests the image lacks (Super Mario 64's blocks compiled in play, which a recording made before them cannot hold). The image serves what it has at full speed;
++// beside it the plugin runs as on Horizon, with the game's view of the code memory (user_rx, the image's address) and a view of its own to write through (sys_rx): every request
++// goes to it too, so its state stays the one the image's requests were made in, and a request the image lacks is made by it. The code memory past the image's last whole page is
++// the plugin's own memory mapped at the game's address, read-write only, so the code it makes there is interpreted (hle_jit_interp.c) and branches into the image run natively.
++// Each request it makes is recorded (Documents/recordings), so Make games fast adds it to the image
++static jit_env *g_hyb; static uint64_t g_hyb_next;
++static void jit_hybrid_start(jit_env *e, const uint64_t *plug, uint8_t *base, uint64_t rx_size) {
++    const uint8_t *nro = NULL; uint64_t nro_size = 0;
++    for (int k = 0; k < 2; k++) { const uint8_t *b = (const uint8_t *)plug[2 * k]; if (b && plug[2 * k + 1] >= 0x80 && !memcmp(b + 0x10, "NRO0", 4)) { nro = b; nro_size = plug[2 * k + 1]; } }
++    if (!nro) { LOG("[RED] jit: no plugin NRO among the buffers: a request the image lacks cannot be made"); return; }
++    uint32_t n = *(const uint32_t *)(nro + 0x18); if (n > nro_size) n = (uint32_t)nro_size;
++    uint8_t sha[32]; CC_SHA256(nro, n, sha);
++    module_t *m = nro_find(sha);
++    if (!m) { LOG("[RED] jit: the plugin is not among the app's modules: a request the image lacks cannot be made"); return; }
++    uint64_t end = 0; for (int i = 0; i < g_nreq; i++) if (g_req[i].code_off + g_req[i].code_size > end) end = g_req[i].code_off + g_req[i].code_size;
++    uint64_t lo = end & ~0x3fffull;
++    uint8_t *s = mmap(NULL, rx_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
++    if (s == MAP_FAILED) { LOG("[RED] jit: no memory for the plugin's view of the code memory"); return; }
++    if (lo < g_img_size) memcpy(s + lo, base + lo, g_img_size - lo);   // the image's last part page: still there, now interpreted
++    vm_address_t a = (vm_address_t)(base + lo); vm_prot_t cur = 0, mx = 0;
++    if (vm_remap(mach_task_self(), &a, rx_size - lo, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)(s + lo), FALSE, &cur, &mx, VM_INHERIT_NONE) != KERN_SUCCESS || a != (vm_address_t)(base + lo)) {
++        LOG("[RED] jit: cannot map the plugin's code memory at the game's address"); munmap(s, rx_size); return;
++    }
++    jit_env *h = calloc(1, sizeof *h); pthread_mutex_init(&h->mu, NULL);
++    h->plugin = m; h->rx = e->rx; h->rx_size = rx_size; h->ro = e->ro; h->ro_size = e->ro_size;
++    h->cfg = e->cfg; h->cfg.sys_rx = (jit_range){(uint64_t)s, rx_size};
++    nro_load_alone(m);
++    void *gv = module_sym(m, "nnjitpluginGetVersion"), *rb = module_sym(m, "nnjitpluginResolveBasicSymbols"), *sd = module_sym(m, "nnjitpluginSetupDiagnostics"),
++         *cf = module_sym(m, "nnjitpluginConfigure"), *op = module_sym(m, "nnjitpluginOnPrepared");
++    h->gen = module_sym(m, "nnjitpluginGenerateCode"); h->ctl = module_sym(m, "nnjitpluginControl");
++    if (!gv || !cf || !h->gen || !op) { LOG("[RED] jit: %s lacks the plugin entry points", m->name); return; }
++    if (m->init) ((void (*)(void))(m->base + m->init))();
++    if (((uint64_t (*)(void))gv)() != 1) { LOG("[RED] jit: %s is not plugin version 1", m->name); return; }
++    if (rb) ((void (*)(void *))rb)((void *)jit_resolve);
++    void *res = (void *)jit_resolve; if (sd) ((void (*)(uint32_t, void **))sd)(0, &res);
++    uint32_t flags = 0; ((void (*)(uint32_t *))cf)(&flags);
++    ((void (*)(jit_config *))op)(&h->cfg);
++    dm_jit_interp_install((uint64_t)(base + lo), rx_size - lo);
++    if (!getenv("DM_JIT_CAPTURE") && getenv("HOME")) {
++        char d[1024]; snprintf(d, sizeof d, "%s/Documents/recordings", getenv("HOME")); mkdir(d, 0755);
++        const char *tg = getenv("DM_EMBED_TAG"); size_t l = strlen(d);
++        snprintf(d + l, sizeof d - l, "/%s-%ld", tg && *tg ? tg : "game", (long)time(NULL)); mkdir(d, 0755);
++        setenv("DM_JIT_CAPTURE", d, 1);
++    }
++    g_hyb = h; g_hyb_next = end;
++    LOG("jit: the plugin %s runs beside the image: requests the image lacks are made by it at code memory +%#llx and up (interpreted, recorded into %s)", m->name, (unsigned long long)lo,
++        getenv("DM_JIT_CAPTURE") ? getenv("DM_JIT_CAPTURE") : "nowhere");
++}
++static int jit_serve(jit_env *e, jit_range *c0_out, jit_range *c1_out, uint64_t cmd, const void *in, size_t in_size, const jit_range *c0_in, const uint8_t d32[32], size_t data_size, void *out, size_t out_size);
++static int jit_hybrid_gen(jit_env *e, jit_range *c0_out, jit_range *c1_out, uint64_t cmd, const void *in, size_t in_size, const jit_range *c0_in, const jit_range *c1_in,
++                          const uint8_t d32[32], size_t data_size, void *out, size_t out_size) {
++    jit_env *h = g_hyb; int ret = -1; jit_range o0 = {0}, o1 = {0};
++    uint8_t ish[32]; in_sha(in, in_size, ish); char key[33]; jit_key(key, cmd, c0_in, in, in_size, d32, data_size, ish);
++    if (jit_find(key)) {   // served; the plugin makes it too (into its own view, with a scratch output) so its state follows the game's
++        void *scratch = out_size ? malloc(out_size) : NULL; if (scratch && out) memcpy(scratch, out, out_size);
++        pthread_mutex_lock(&h->mu); uint64_t w = h->gen(&ret, &o0, &o1, &h->cfg, cmd, in, in_size, c0_in, c1_in, d32, data_size, scratch, out_size); pthread_mutex_unlock(&h->mu);
++        free(scratch);
++        if (w || ret) LOG("[RED] jit: the plugin beside the image failed request %s (%s %d): later requests it makes may be wrong", key, w ? "wrapper" : "returned", ret);
++        return jit_serve(e, c0_out, c1_out, cmd, in, in_size, c0_in, d32, data_size, out, out_size);
++    }
++    // Not in the image: the plugin makes it, after everything the image serves (the game asks again at the same offset when the image moved earlier requests: outcode rows)
++    uint64_t x = c0_in->offset, y = x;
++    int mv = cmd < 8 && g_outcode[cmd].set;
++    if (x < g_hyb_next) { if (mv) y = g_hyb_next; else LOG("[RED] jit: request %s asks for code memory +%#llx, which the image holds, and its output cannot be moved", key, (unsigned long long)x); }
++    jit_range c0 = {y, y <= e->rx_size ? e->rx_size - y : 0};
++    uint64_t t0 = now_ns();
++    pthread_mutex_lock(&h->mu);
++    uint64_t w = h->gen(&ret, &o0, &o1, &h->cfg, cmd, in, in_size, &c0, c1_in, d32, data_size, out, out_size);
++    if (!w && !ret && o0.size) {
++        if (!range_ok(&o0, e->rx_size)) die("jit::GenerateCode: the plugin returned code range %#llx + %#llx beyond the code memory", (unsigned long long)o0.offset, (unsigned long long)o0.size);
++        dm_jit_interp_census((const uint8_t *)(e->rx + o0.offset), o0.size, o0.offset);
++        if (o0.offset + o0.size > g_hyb_next) g_hyb_next = o0.offset + o0.size;
++    }
++    pthread_mutex_unlock(&h->mu);
++    static _Atomic unsigned long nmade; unsigned long k = ++nmade;
++    if (k <= 16 || !(k & (k - 1)))
++        LOG("jit::GenerateCode command %llu: request %s is not in the image: made by the plugin (#%lu), code %#llx + %#llx (asked at %#llx), %.2f ms; it runs interpreted until Make games fast adds it",
++            (unsigned long long)cmd, key, k, (unsigned long long)o0.offset, (unsigned long long)o0.size, (unsigned long long)x, (now_ns() - t0) / 1e6);
++    if (w) { LOG("[RED] jit::GenerateCode: the plugin's wrapper failed (command %llu)", (unsigned long long)cmd); die("jit::GenerateCode failed (the SDK aborts)"); }
++    if (ret) LOG("[RED] jit::GenerateCode command %llu: the plugin returned %d", (unsigned long long)cmd, ret);
++    if (jit_capture_dir()) jit_capture(h, cmd, in, in_size, &c0, d32, data_size, out, out_size, ret, &o0, &o1);
++    if (y != x && !ret) {   // as jit_serve moves a request: the entries the output lists by y - x, and a code size of 0, so the game keeps asking at x
++        uint32_t cnt = 0, d = (uint32_t)(y - x);
++        if (g_outcode[cmd].count + 4 <= out_size) memcpy(&cnt, (uint8_t *)out + g_outcode[cmd].count, 4);
++        for (uint32_t i = 1; i < cnt && g_outcode[cmd].entries + 4 * i <= out_size; i++) { uint32_t v; memcpy(&v, (uint8_t *)out + g_outcode[cmd].entries + 4 * (i - 1), 4); v += d; memcpy((uint8_t *)out + g_outcode[cmd].entries + 4 * (i - 1), &v, 4); }
++        if (g_outcode[cmd].size + 4 <= out_size) memset((uint8_t *)out + g_outcode[cmd].size, 0, 4);
++    }
++    if (c0_out) *c0_out = o0;
++    if (c1_out) *c1_out = o1;
++    return ret;
++}
++#endif
++
+ HLE_FORCE("_ZN2nn3jit10InitializeEv", "connects to the jit service; the host runs the plugin itself", void, h_jit_Initialize, void) { LOG("init takeover: jit::Initialize (no-op)"); }
+ HLE_FORCE("_ZN2nn3jit8FinalizeEv", "Initialize opened no session", void, h_jit_Finalize, void) { }
+ 
+@@ -230,6 +324,9 @@ HLE_FORCE("_ZN2nn3jit20CreateJitEnvironmentEPNS0_9JitHandleERKNS0_27JitEnvironme
+         *out = e; g_jit_env = e;
+         LOG("jit::CreateJitEnvironment: served from %s: code memory %p + %#llx (the image's first %#llx bytes), data memory %p + %#llx", serve, base, (unsigned long long)rx_size,
+             (unsigned long long)g_img_size, ro, (unsigned long long)ro_size);
++#if TARGET_OS_IPHONE
++        jit_hybrid_start(e, plug, base, rx_size);
++#endif
+         return 0;
+     }
+     // The NRO is one of the two buffers (the NRR the other; Super Mario 64 passes the NRR first)
+@@ -351,6 +448,12 @@ static int jit_serve(jit_env *e, jit_range *c0_out, jit_range *c1_out, uint64_t
+ 
+ // Control(handle, command, in, in_size, out, out_size): the plugin's return value (the SDK aborts when the service fails; the plugin's wrapper fails only without a Control)
+ HLE_FORCE("_ZN2nn3jit7ControlENS0_9JitHandleEmPKvmPvm", "the plugin's nnjitpluginControl", int, h_jit_Control, jit_env *e, uint64_t cmd, const void *in, size_t in_size, void *out, size_t out_size) {
++#if TARGET_OS_IPHONE
++    if (!e->plugin && g_hyb && g_hyb->ctl) {   // nxnativeios: the plugin beside the image gets the game's Control too
++        int r2 = -1; pthread_mutex_lock(&g_hyb->mu); uint64_t w = g_hyb->ctl(&r2, &g_hyb->cfg, cmd, in, in_size, out, out_size); pthread_mutex_unlock(&g_hyb->mu);
++        LOG("jit::Control command %llu: served, and given to the plugin beside the image: %d%s", (unsigned long long)cmd, r2, w ? " (its wrapper failed)" : ""); return 0;
++    }
++#endif
+     if (!e->plugin) { LOG("jit::Control command %llu: served (the plugin does not run; its state is in the image)", (unsigned long long)cmd); (void)in; (void)in_size; (void)out; (void)out_size; return 0; }
+     if (!e->ctl) die("jit::Control: the plugin has no nnjitpluginControl");
+     int ret = -1;
+@@ -371,6 +474,9 @@ HLE_FORCE("_ZN2nn3jit12GenerateCodeEPNS0_9CodeRangeES2_NS0_9JitHandleEmPKvmRKS1_
+     uint8_t d32[32] = {0}; memcpy(d32, data, data_size < 32 ? data_size : 32);
+     jit_range o0 = {0}, o1 = {0};
+     int ret = -1;
++#if TARGET_OS_IPHONE
++    if (!e->plugin && g_hyb) return jit_hybrid_gen(e, c0_out, c1_out, cmd, in, in_size, c0_in, c1_in, d32, data_size, out, out_size);
++#endif
+     if (!e->plugin) return jit_serve(e, c0_out, c1_out, cmd, in, in_size, c0_in, d32, data_size, out, out_size);
+     uint64_t t0 = now_ns();
+     pthread_mutex_lock(&e->mu);
