@@ -161,6 +161,11 @@ def _mark(line):
     if LOG: LOG(line)
 
 
+# Modules that read the current game profile when they are imported (dmsh_facts: TABLE, the profile's shader_facts.tsv). A script runs in this process, so a module
+# imported by an earlier build, or by another program of the same game, would keep that profile's path: it is imported afresh for each script
+PROFILE_MODULES = ('dmsh_facts',)
+
+
 def _python(args, out, env, cwd):
     a = list(args)
     while a and a[0] in ('-I', '-u', '-B', '-E', '-s', '-S', '-O'): a = a[1:]
@@ -186,6 +191,7 @@ def _python(args, out, env, cwd):
         if argv and argv[0] not in ('-c',) and os.path.isfile(argv[0]): sys.path.insert(0, os.path.dirname(argv[0]))
         if env is not None: _set_environ(env)
         if cwd: os.chdir(cwd)
+        for m in PROFILE_MODULES: sys.modules.pop(m, None)   # read the game profile when imported: the app's Python lives on between builds (and between a game's programs)
         code = 0
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
