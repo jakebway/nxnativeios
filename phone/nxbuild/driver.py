@@ -172,10 +172,10 @@ def _phone_programs(mod):
                                 if fh.read(4) == b'\x03\x02\x23\x07': return True
                         except OSError: pass
                 return False
-            return True   # an image: vk_shaders.py looks inside
+            return False   # an image: vk_shaders.py reads folders only (it found nothing in Super Mario Sunshine's)
         if not g.table('vk_capture.tsv').is_file() or any(has_spirv(r) for r in roots):
             try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
-            except mod.BuildError:
+            except Exception:
                 if not g.table('vk_capture.tsv').is_file(): raise
         mod.PROG.stage('Vulkan shaders')
         if True:
