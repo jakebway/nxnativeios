@@ -214,18 +214,21 @@ enum DocPicker {
     private static var holder: Delegate?
 
     static func present(onPick: @escaping ([URL]) -> Void) {
-        show(UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data, .zip], asCopy: true), multiple: true, onPick)
+        show(types: [.item, .data, .zip], multiple: true, onPick)
     }
-    /// A folder (open it in Files and tap Open) or several loose files, used where they are: the caller reads them with security-scoped access (a folder cannot be copied by the picker).
-    static func presentInPlace(folder: Bool, onPick: @escaping ([URL]) -> Void) {
-        show(UIDocumentPickerViewController(forOpeningContentTypes: folder ? [.folder] : [.item, .data], asCopy: false), multiple: !folder, onPick)
+    /// One .zip, the way iOXcode picks its files: after a short wait (a closing sheet would block the picker), copied into the app by the picker itself
+    static func presentZip(onPick: @escaping (URL) -> Void) {
+        show(types: [.zip], multiple: false) { if let u = $0.first { onPick(u) } }
     }
-    private static func show(_ p: UIDocumentPickerViewController, multiple: Bool, _ onPick: @escaping ([URL]) -> Void) {
-        p.allowsMultipleSelection = multiple
-        let d = Delegate(onPick); holder = d; p.delegate = d
-        var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController
-        while let n = top?.presentedViewController { top = n }
-        top?.present(p, animated: true)
+    private static func show(types: [UTType], multiple: Bool, _ onPick: @escaping ([URL]) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            let p = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            p.allowsMultipleSelection = multiple
+            let d = Delegate(onPick); holder = d; p.delegate = d
+            var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController
+            while let n = top?.presentedViewController { top = n }
+            top?.present(p, animated: true)
+        }
     }
 
     private final class Delegate: NSObject, UIDocumentPickerDelegate {

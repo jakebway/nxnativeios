@@ -86,11 +86,9 @@ struct IPAsView: View {
                             Label("Do step 2 once more (two recordings are needed).", systemImage: "3.circle.fill")
                         }
                         Section {
-                            Button { let ipa = f.url; DocPicker.presentInPlace(folder: true) { u in if let u = u.first { finishing = nil; engine.startFinish(ipa: ipa, recordings: [u]) } } } label: { Label("Choose the recordings folder", systemImage: "folder.fill").frame(maxWidth: .infinity) }
+                            Button { let ipa = f.url; DocPicker.presentZip { z in finishing = nil; engine.startFinish(ipa: ipa, recordings: z) } } label: { Label("Choose recordings.zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
                                 .buttonStyle(.borderedProminent)
-                            Button { let ipa = f.url; DocPicker.presentInPlace(folder: false) { u in if !u.isEmpty { finishing = nil; engine.startFinish(ipa: ipa, recordings: u) } } } label: { Label("Or choose recording files", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
-                                .buttonStyle(.bordered)
-                        } footer: { Text("In the next screen go to On My iPhone → the game, open the folder named “recordings” and tap Open at the bottom. Or choose files: open each run's folder (p1-…) and select all its files. NXnativeiOS then adds the recorded code to this IPA; install it again with FlareStore (your saves stay).") }
+                        } footer: { Text("First, in Files, open On My iPhone → the game, touch and hold the folder named “recordings” and tap Compress. Then tap the button and pick “recordings.zip” (or Archive.zip). NXnativeiOS adds the recorded code to this IPA; install it again with FlareStore (your saves stay).") }
                     }
                     .navigationTitle("Make it fast").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Cancel") { finishing = nil } }

@@ -431,6 +431,11 @@ def finish_jit(job, c):
     repo = Path(os.environ['NXB_UPSTREAM'])
     ipa, rec = Path(c['ipa']), Path(c['recordings'])
     job.set(stage='reading the recordings', progress=0.05)
+    if rec.is_file():   # the recordings folder, compressed in Files
+        try:
+            with zipfile.ZipFile(rec) as z: z.extractall(job.dir / 'recordings'); rec = job.dir / 'recordings'
+        except zipfile.BadZipFile: raise RuntimeError('that file is not a zip. In Files touch and hold the folder named “recordings” and tap Compress, then pick the zip it makes')
+        rec.parent.joinpath('recordings.zip').unlink(missing_ok=True)
     runs = sorted({p.parent for p in rec.rglob('*.jit')})
     vkruns = sorted({p.parent for p in rec.rglob('*.spv')})
     if not runs and not vkruns: raise RuntimeError('there are no recordings in that folder. Pick the folder named “recordings” in the game\'s folder (On My iPhone → the game)')
