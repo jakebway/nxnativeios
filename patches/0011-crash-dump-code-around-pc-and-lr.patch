@@ -1,0 +1,19 @@
+diff --git a/dm/host/crash.c b/dm/host/crash.c
+index fad00dda..14362e60 100644
+--- a/dm/host/crash.c
++++ b/dm/host/crash.c
+@@ -184,6 +184,14 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
+     fprintf(stderr, " sp=%#llx\n", uc->uc_mcontext->__ss.__sp);
+     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, uc->uc_mcontext->__ss.__x[i], i % 6 == 5 ? "\n" : " ");
+     fprintf(stderr, "\n");
++    // The code around pc and lr as words (nxnativeios): a crash inside a game's own code is read from these, with the module's offset of the first word
++    for (int k = 0; k < 2; k++) {
++        uint64_t at = k ? uc->uc_mcontext->__ss.__lr : uc->uc_mcontext->__ss.__pc, a = (at & ~3ull) - (k ? 0x40 : 0xa0); uint32_t c[56]; vm_size_t got = 0; module_t *m = module_of((void *)at);
++        if (!m || vm_read_overwrite(mach_task_self(), (vm_address_t)a, k ? 0x60 : 0xb0, (vm_address_t)c, &got) != KERN_SUCCESS || got < 0x40) continue;
++        fprintf(stderr, "[dm] code at %s %s+%#llx:", k ? "lr" : "pc", m->name, (unsigned long long)(a - (uint64_t)m->base));
++        for (vm_size_t i = 0; i < got / 4; i++) fprintf(stderr, " %08x", c[i]);
++        fputc('\n', stderr);
++    }
+     // What the registers point at: the first six words of each readable target (read with vm_read_overwrite, which fails instead of faulting); a word inside a module prints as a module offset, so an object's vtable names its class
+     for (int i = 0; i < 29; i++) {
+         uint64_t a = uc->uc_mcontext->__ss.__x[i], w[6]; vm_size_t got = 0;
