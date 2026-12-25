@@ -26,12 +26,12 @@ struct BuildView: View {
         } header: { Text("Game") } footer: {
             Text("Pick the .nsp, .xci or .nup, or a .zip / .rar of it. Split archives (.zip.001, .z01, .part1.rar, .r00 ...): pick all the parts at once. Add the update and DLC here too. Nothing leaves this phone.")
         }
-        Section {
+        if engine.isSwitch2 { Section {   // only a Switch 2 game comes without an icon of its own; every other game uses its built-in icon
             Button { DocPicker.present { if let u = $0.first { engine.setIcon(u) } } } label: { Label(engine.hasIcon ? "Icon chosen: change it" : "Choose an icon", systemImage: "photo") }
             if engine.hasIcon { Button("Remove the icon", role: .destructive) { engine.clearIcon() } }
         } header: { Text("Icon") } footer: {
-            Text("Used only when the game has no icon of its own (Switch 2 games carry none): any picture, JPEG or PNG. Games that have an icon keep theirs.")
-        }
+            Text("Switch 2 games carry no icon of their own, so this one is used for the app: any picture, JPEG or PNG. Without one, a plain icon is made.")
+        } }
         if !engine.gameFiles.isEmpty || leftovers > 200_000_000 {
             Section {
                 HStack { Label("Free space", systemImage: "internaldrive"); Spacer(); Text(Storage.text(free)).foregroundStyle(enoughSpace ? Color.secondary : Color.red) }

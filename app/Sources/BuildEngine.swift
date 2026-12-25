@@ -40,6 +40,8 @@ final class BuildEngine {
     var keyFiles: [URL] = []          // copies of the picked key files (prod.keys, title.keys, or a .zip holding them), in Imports/
     var gameFiles: [URL] = []         // copies of the picked games (.nsp / .xci / .zip, updates, DLC), in Imports/
     var picked: [URL] { keyFiles + gameFiles }
+    /// A Switch 2 game was picked (.nup, or an archive of one named so): the only kind without a built-in icon
+    var isSwitch2: Bool { gameFiles.contains { $0.lastPathComponent.lowercased().contains(".nup") } }
     var running = false
     var status: JobStatus?
     var logTail: [String] = []
@@ -131,7 +133,7 @@ final class BuildEngine {
         let pi = ProcessInfo.processInfo
         if pi.isLowPowerModeEnabled { logTail.append("[RED] Low Power Mode is on: the phone runs at about half speed. Turn it off for a faster build.") }
         var options: [String: Any] = ["show_fps": showFPS, "keep_build": keepBuild, "fast_build": UserDefaults.standard.object(forKey: "fastBuild") as? Bool ?? true, "small_ipa": UserDefaults.standard.object(forKey: "smallIPA") as? Bool ?? true, "launcher": UserDefaults.standard.object(forKey: "showLauncher") as? Bool ?? true]
-        if hasIcon { options["fallback_icon"] = iconURL.path }
+        if hasIcon && isSwitch2 { options["fallback_icon"] = iconURL.path }
         if !language.isEmpty { options["language"] = language }
         let cfg: [String: Any] = [
             "inputs": picked.map(\.path), "ipas": Paths.ipas.path, "shells": Paths.resources.appendingPathComponent("shells").path, "shell_cache": Paths.support.appendingPathComponent("Shells").path,

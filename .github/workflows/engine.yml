@@ -69,8 +69,8 @@ jobs:
           set -euo pipefail
           tag=${{ steps.v.outputs.tag }}
           gh api "repos/xinerqu/ns2ios-shell/releases/tags/$tag" --jq '.assets[] | [.name, .size] | @tsv' | tee assets.tsv
-          shell=$(cut -f1 assets.tsv | grep -E '^shell-.*\.zip$' | head -1)
-          [ -n "$shell" ] || { echo "::error::release $tag has no shell-*.zip"; exit 1; }
+          shell=$(cut -f1 assets.tsv | grep -E '^ns2ios-[0-9]+-[0-9a-f]+-[0-9a-f]+\.zip$' | head -1)
+          [ -n "$shell" ] || { echo "::error::release $tag has no ns2ios-<date>-<upstream>-<fork>.zip"; exit 1; }
           gh release download "$tag" --repo xinerqu/ns2ios-shell --pattern "$shell" --output shell.zip
           unzip -l shell.zip | tail -3
           echo "shell_asset=$shell" >> "$GITHUB_ENV"
