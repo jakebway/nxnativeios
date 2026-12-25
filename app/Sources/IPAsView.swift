@@ -1,8 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct JitProgram: Hashable { let name: String; let fast: Bool }
-
 struct IPAFile: Identifiable, Hashable {
     let url: URL; let size: Int64; let date: Date
     var id: URL { url }
@@ -13,7 +11,6 @@ struct IPAsView: View {
     @State private var files: [IPAFile] = []
     @State private var renaming: IPAFile?
     @State private var newName = ""
-    @State private var finishing: IPAFile?
     @Environment(BuildEngine.self) private var engine
 
     var body: some View {
@@ -35,16 +32,6 @@ struct IPAsView: View {
                         }
                         Spacer(minLength: 4)
                         ShareLink(item: f.url) { Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40).background(.tint.opacity(0.15), in: Circle()) }.buttonStyle(.borderless)
-                    }
-                    let jp = jitPrograms(for: f)   // the programs that make code or shaders while they run: one button adds every recording in recordings.zip, for all of them at once
-                    if !jp.isEmpty {
-                        Button { finishing = f } label: {
-                            VStack(spacing: 2) {
-                                Label("Make games fast", systemImage: "bolt.fill")
-                                Text(jp.map(\.name).joined(separator: ", ")).font(.caption2).opacity(0.8).lineLimit(2)
-                            }.frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent).tint(.purple).disabled(engine.running)
                     }
                     if let g = gameFiles(for: f) {   // the game's files, beside its IPA: one tap to the folder, one to copy them to the app's Documents once it is installed
                         HStack(spacing: 10) {
@@ -81,23 +68,6 @@ struct IPAsView: View {
             .toolbar { Button { openInFiles(Paths.ipas) } label: { Label("Open in Files", systemImage: "folder") } }
             .refreshable { load() }
             .onAppear(perform: load)
-            .sheet(item: $finishing) { f in
-                NavigationStack {
-                    List {
-                        Section("Before this step") {
-                            Label("Install this IPA with FlareStore and move its game files (the steps after the build).", systemImage: "1.circle.fill")
-                            Label("Open the game, pick \(jitPrograms(for: f).first?.name ?? "the game") in its menu and wait for its title screen. It is very slow this first time: the phone records it. Then close the game completely.", systemImage: "2.circle.fill")
-                            Label("Do step 2 once more (two recordings are needed).", systemImage: "3.circle.fill")
-                        }
-                        Section {
-                            Button { let ipa = f.url; DocPicker.presentZip { z in finishing = nil; engine.startFinish(ipa: ipa, recordings: z) } } label: { Label("Choose recordings.zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
-                                .buttonStyle(.borderedProminent)
-                        } footer: { Text("Play each game once or twice first (the more you play, the more gets recorded). Then in Files, open On My iPhone → the game, touch and hold the folder named “recordings” and tap Compress. Then tap the button and pick “recordings.zip” (or Archive.zip). NXnativeiOS adds everything recorded, for every game in it, to this IPA; install it again with FlareStore (your saves stay).") }
-                    }
-                    .navigationTitle("Make it fast").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Cancel") { finishing = nil } }
-                }
-            }
             .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)
                 Button("Rename") { rename() }
@@ -115,12 +85,6 @@ struct IPAsView: View {
             return IPAFile(url: u, size: Int64(v?.fileSize ?? 0), date: v?.contentModificationDate ?? .distantPast)
         }.sorted { $0.date > $1.date }
     }
-    /// The programs of this IPA that need their recordings made into an image ("<name>.jit.json", written by the build)
-    private func jitPrograms(for f: IPAFile) -> [JitProgram] {
-        let u = f.url.deletingPathExtension().appendingPathExtension("jit.json")
-        guard let d = try? Data(contentsOf: u), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let ps = j["programs"] as? [[String: Any]] else { return [] }
-        return ps.compactMap { p in (p["name"] as? String).map { JitProgram(name: $0, fast: (p["fast"] as? Bool) ?? false) } }
-    }
     /// "<name> game files" beside the IPA (romfs.img and the msl folder), when the build left them out of the IPA
     private func gameFiles(for f: IPAFile) -> (url: URL, size: Int64, image: URL?)? {
         let dir = f.url.deletingPathExtension().path + " game files"
@@ -132,7 +96,6 @@ struct IPAsView: View {
     private func delete(_ f: IPAFile) {
         try? FileManager.default.removeItem(at: f.url)
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: f.url.deletingPathExtension().path + " game files"))   // nothing left behind
-        try? FileManager.default.removeItem(at: f.url.deletingPathExtension().appendingPathExtension("jit.json"))
         load()
     }
     private func rename() {
@@ -142,7 +105,6 @@ struct IPAsView: View {
             let dir = f.url.deletingLastPathComponent(), old = f.url.deletingPathExtension().lastPathComponent
             try? FileManager.default.moveItem(at: f.url, to: dir.appendingPathComponent(clean + ".ipa"))
             try? FileManager.default.moveItem(at: dir.appendingPathComponent(old + " game files"), to: dir.appendingPathComponent(clean + " game files"))   // its files and notes keep up with it
-            try? FileManager.default.moveItem(at: dir.appendingPathComponent(old + ".jit.json"), to: dir.appendingPathComponent(clean + ".jit.json"))
         }
         renaming = nil; load()
     }

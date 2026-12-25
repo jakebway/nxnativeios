@@ -16,7 +16,6 @@ struct JobStatus: Decodable {
     var free_gb: Double?   // free space on the phone now
     var used_gb: Double?   // what this build has taken so far
     var notes: [String]?   // what the user should know about the finished IPA (a part left out, ...)
-    var kind: String?      // "finish": the recordings were added to an IPA (no new game files to move)
 }
 
 /// The phone's storage, as the screens show it.
@@ -139,21 +138,6 @@ final class BuildEngine {
             "inputs": picked.map(\.path), "ipas": Paths.ipas.path, "shells": Paths.resources.appendingPathComponent("shells").path, "shell_cache": Paths.support.appendingPathComponent("Shells").path,
             "upstream_zip": Paths.resources.appendingPathComponent("nxnative.zip").path, "upstream": Paths.upstream.path, "options": options,
         ]
-        launch(job, cfg)
-    }
-
-    /// "Make <program> fast": the recordings the player made (the folder the person picked, copied here first) turned into the image, added to the IPA (app_entry.finish_jit)
-    /// zip: the recordings folder compressed in Files (the picker copied it into the app); the build unpacks it
-    func startFinish(ipa: URL, recordings zip: URL) {
-        guard !running else { return }
-        let job = Paths.jobs.appendingPathComponent(ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-"))
-        try? FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
-        let copy = job.appendingPathComponent("recordings.zip")
-        do { try FileManager.default.copyItem(at: zip, to: copy) }
-        catch { status = JobStatus(state: "failed", stage: nil, progress: nil, ipa: nil, error: "Could not read that file: \(error.localizedDescription)"); tab = 0; return }
-        let cfg: [String: Any] = ["kind": "finish_jit", "ipa": ipa.path, "recordings": copy.path, "ipas": Paths.ipas.path,
-                                  "upstream_zip": Paths.resources.appendingPathComponent("nxnative.zip").path, "upstream": Paths.upstream.path, "shells": Paths.resources.appendingPathComponent("shells").path]
-        tab = 0
         launch(job, cfg)
     }
 

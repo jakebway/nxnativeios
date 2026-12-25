@@ -129,9 +129,8 @@ def _trace_steps(mod):
 
 def _phone_programs(mod):
     """A game of several programs (Super Mario 3D All-Stars) on the phone: every program's game files go beside the IPA (DM_PROGRAMS_SEPARATE, patches 0007 / 0008).
-    A program whose code comes through nn::jit (its profile's jit_key_data: Super Mario 64) has its plugin's output captured by booting it in the Mac host (capture_jit), which a phone
-    cannot do: here the program goes into the IPA without the image. On the phone the player interprets the plugin's code instead (patch 0009, slow) and records every request into
-    Documents/recordings; NXnativeiOS then builds the image from those recordings (app_entry.finish_jit) and the program runs at full speed. NXB_JIT_PROGRAMS=0 leaves such a program out."""
+    A program that needs booting in the Mac host to be built (its code made through nn::jit, or its shaders made while it runs) cannot be built on a phone: it is left out
+    of the IPA, the others are built."""
     os.environ['DM_PROGRAMS_SEPARATE'] = '1'
     def other_programs(args, g, first=None):
         runs = {}
@@ -139,52 +138,22 @@ def _phone_programs(mod):
             import game as gamemod
             try: pg = gamemod.load(gid)
             except Exception: pg = None
+            name = pg.get('name', gid) if pg is not None else gid
             if pg is not None and pg.get('jit_key_data', ''):
-                if os.environ.get('NXB_JIT_PROGRAMS') == '0':
-                    mod.say(f'[skip] program {n} ({pg.get("name", gid)}): it makes its code while it runs (nn::jit); left out (NXB_JIT_PROGRAMS=0)'); continue
-                mod.say(f'[jit-record] program {n} p{n} {gid} {pg.get("name", gid)}')
+                mod.say(f'[skip] program {n} ({name}): it makes its code while it runs, which only a Mac can record'); continue
             mod.say(f'==== program {n}')
             sub = types.SimpleNamespace(**vars(args)); sub.program, sub.in_programs = int(n), first or {}
-            runs[int(n)] = mod.main(sub)
+            try: runs[int(n)] = mod.main(sub)
+            except mod.BuildError as e: mod.say(f'[skip] program {n} ({name}): {e}')
         mod.PROGRAM_INDEX = 0
         return runs
     mod.other_programs = other_programs
     def capture_jit(py, repo, d, patched, work, env, logs, g):
-        mod.say(f'{g.get("name", g.id)}: its JIT code is recorded on the phone the first times it is played (the player interprets it), then NXnativeiOS makes it fast from the recordings')
-        return None
+        raise mod.BuildError(f'{g.get("name", g.id)} makes its code while it runs, which only a Mac can record')
     mod.capture_jit = capture_jit
-    recording = set()   # the profiles whose run-time shaders are recorded on the phone (a derived profile has no vk_capture.tsv, so this, not the table, says it)
-    def capture_shaders(repo, d, patched, work, env, logs, g, api):   # the game's run-time shaders: recorded by the player on the phone (patch 0010), not by booting it in a Mac host
-        if api != 'vk': raise mod.BuildError(f'{g.get("name", g.id)} makes its {api.upper()} shaders while it runs, and recording them on the phone is done only for Vulkan games so far')
-        n = mod.PROGRAM_INDEX or 0; recording.add(g.id)
-        mod.say(f'[vk-record] program {n} p{n} {g.id} {g.get("name", g.id)}')
-        mod.say(f'{g.get("name", g.id)}: the shaders it makes while it runs are recorded on the phone the first time it is played, then NXnativeiOS makes them into its library')
-        return None
+    def capture_shaders(repo, d, patched, work, env, logs, g, api):
+        raise mod.BuildError(f'{g.get("name", g.id)} makes its shaders while it runs, which only a Mac can record')
     mod.capture_shaders = capture_shaders
-    real_vk = mod.build_vk_shaders
-    def build_vk_shaders(py, repo, roots, sh, env, logs, g, **k):   # a game whose every shader is made at run time has no SPIR-V file: an empty library until the recordings fill it
-        def has_spirv(r):
-            r = Path(r)
-            if r.is_dir():
-                for dp, _, fs in os.walk(r):
-                    for f in fs:
-                        try:
-                            with open(os.path.join(dp, f), 'rb') as fh:
-                                if fh.read(4) == b'\x03\x02\x23\x07': return True
-                        except OSError: pass
-                return False
-            return False   # an image: vk_shaders.py reads folders only (it found nothing in Super Mario Sunshine's)
-        rec = g.id in recording or g.table('vk_capture.tsv').is_file()
-        if not rec or any(has_spirv(r) for r in roots):
-            try: return real_vk(py, repo, roots, sh, env, logs, g, **k)
-            except Exception:
-                if not rec: raise
-        mod.PROG.stage('Vulkan shaders')
-        if True:
-            lib = sh / 'ios/vk'; mod.rmtree(lib); lib.mkdir(parents=True, exist_ok=True)
-            (lib / 'vk_shaders.metallib').write_bytes(b'NXMSL1\n'); (lib / 'vk_shaders.tsv').write_text('# Vulkan shaders: none in the game files; the ones it makes are recorded on the phone (NXnativeiOS)\n')
-            mod.say(f'{g.get("name", g.id)}: no shader files in the game; its shaders come from the recording'); mod.PROG.end('recorded on the phone when it is first played'); return sh / 'ios'
-    mod.build_vk_shaders = build_vk_shaders
 
 
 class ProfileDone(BaseException):
