@@ -1,0 +1,95 @@
+name: Engine
+
+# The engine the phone builds with: xinerqu/ns2ios-shell's newest release (a game-free player that serves every supported game, and
+# its packer, scripts/nxn_pack.py), assembled the way that project's own workflow assembles it (upstream nxnative at the release's
+# base commit, the fork's added files copied over it, its patches applied). Published on the engine-data branch, which holds one commit:
+#   engine.json   the release, its upstream base, upstream's newest commit (for game profiles newer than the release) and the asset names
+#   engine.zip    the packer's tree without the game profiles (the phone fetches one game's profile when it builds that game)
+#   shell.zip     the release's player
+#   supported.txt every title ID the release or upstream's newest commit has a profile for
+# Runs every day and on demand; it republishes only when the release or upstream moved.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: engine
+  cancel-in-progress: false
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: What is newest
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(git ls-remote --tags --refs https://github.com/xinerqu/ns2ios-shell.git | sed 's|.*refs/tags/||' | sort -V | tail -1)
+          head=$(git ls-remote https://github.com/seedds/nxnative.git refs/heads/main | cut -f1)
+          have=$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/engine-data/engine.json" 2>/dev/null || echo '{}')
+          old_tag=$(echo "$have" | jq -r '.tag // ""'); old_head=$(echo "$have" | jq -r '.upstream_head // ""')
+          echo "release $tag (published: $old_tag), upstream $head (published: $old_head)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "head=$head" >> "$GITHUB_OUTPUT"
+          if [ "$tag" = "$old_tag" ] && [ "$head" = "$old_head" ] && [ "${{ github.event_name }}" = schedule ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Assemble the release's tree
+        if: steps.v.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          tag=${{ steps.v.outputs.tag }}
+          git clone -q --depth 1 --branch "$tag" https://github.com/xinerqu/ns2ios-shell.git fork
+          base=$(cut -c1-40 fork/.shell-base.txt)
+          git init -q up && git -C up remote add origin https://github.com/seedds/nxnative.git
+          git -C up fetch -q --depth 1 origin "$base" && git -C up checkout -q FETCH_HEAD
+          while IFS= read -r line; do
+            p="${line#+}"; p="${p%%#*}"; p="$(echo "$p" | tr -d '[:space:]')"; p="${p%/}"
+            [ -n "$p" ] || continue
+            mkdir -p "up/$(dirname "$p")"
+            if [ -d "fork/$p" ]; then cp -a "fork/$p" "up/$(dirname "$p")/"; else cp -a "fork/$p" "up/$p"; fi
+          done < <(grep -E '^\+' fork/.shell-overlay.txt)
+          n=0; for f in "$PWD"/fork/.shell-patches/*.patch; do git -C up apply --whitespace=nowarn "$f"; n=$((n+1)); done
+          want=$(grep -c '^~' fork/.shell-overlay.txt); [ "$n" -eq "$want" ] || { echo "::error::applied $n of $want patches"; exit 1; }
+          echo "base=$base" >> "$GITHUB_ENV"
+          # the newest upstream profiles: a game added after the release is still recognised (its profile is read from upstream's newest commit)
+          git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/seedds/nxnative.git head
+          { ls up/dm/games; git -C head ls-tree --name-only HEAD dm/games/ | sed 's|dm/games/||'; } | grep -E '^[0-9A-F]{16}$' | grep -v '^0000000000000000$' | sort -u > supported.txt
+          wc -l supported.txt
+      - name: The release's player
+        if: steps.v.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=${{ steps.v.outputs.tag }}
+          gh api "repos/xinerqu/ns2ios-shell/releases/tags/$tag" --jq '.assets[] | [.name, .size] | @tsv' | tee assets.tsv
+          shell=$(cut -f1 assets.tsv | grep -E '^shell-.*\.zip$' | head -1)
+          [ -n "$shell" ] || { echo "::error::release $tag has no shell-*.zip"; exit 1; }
+          gh release download "$tag" --repo xinerqu/ns2ios-shell --pattern "$shell" --output shell.zip
+          unzip -l shell.zip | tail -3
+          echo "shell_asset=$shell" >> "$GITHUB_ENV"
+      - name: Package and publish
+        if: steps.v.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          # the packer's tree: no git data, no game profiles (2,000 folders), not gamedec's ARM64 translator (a JIT, which iOS cannot run). dm/third_party stays: the shader chain version hashes its sources
+          rm -rf up/.git up/docs/images
+          find up/dm/games -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9A-F]{16}' ! -name 0000000000000000 -exec rm -rf {} +
+          (cd up && zip -qr -9 ../engine.zip . -x '*/__pycache__/*' 'dm/tools/gamedec/*' 'dm/third_party/ryujinx/src/ARMeilleure/*' 'dm/third_party/ryujinx/src/Ryujinx.Cpu/*' 'dm/third_party/ryujinx/src/Ryujinx.Memory/*')
+          ls -la engine.zip shell.zip
+          for f in engine.zip shell.zip; do [ $(stat -c %s $f) -lt 100000000 ] || { echo "::error::$f is over GitHub's 100 MB file limit"; exit 1; }; done
+          jq -n --arg tag "${{ steps.v.outputs.tag }}" --arg base "$base" --arg head "${{ steps.v.outputs.head }}" --arg shell "$shell_asset" \
+                --arg engine_sha "$(sha256sum engine.zip | cut -c1-16)" --arg shell_sha "$(sha256sum shell.zip | cut -c1-16)" --argjson n "$(wc -l < supported.txt)" \
+                '{tag: $tag, base: $base, upstream_head: $head, shell_asset: $shell, engine_sha: $engine_sha, shell_sha: $shell_sha, games: $n}' > engine.json
+          cat engine.json
+          d=$(mktemp -d); cp engine.json engine.zip shell.zip supported.txt "$d/"; cd "$d"
+          git init -q; git checkout -q --orphan engine-data
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A; git commit -qm "engine ${{ steps.v.outputs.tag }} (nxnative ${base:0:8}, profiles to ${{ steps.v.outputs.head }})"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" engine-data
