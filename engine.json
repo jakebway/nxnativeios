@@ -1,0 +1,9 @@
+{
+  "tag": "v0.0.0059",
+  "base": "2ee675e7e6ac133cb37439c16519cc9c7421b4d4",
+  "upstream_head": "45c10a737b1718ece5212baf673c82bde78e5325",
+  "shell_asset": "ns2ios-20261208-2ee675e-790d79e.zip",
+  "engine_sha": "0fac23a123648705",
+  "shell_sha": "e386a49ade6d7d4a",
+  "games": 2056
+}
