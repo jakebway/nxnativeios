@@ -7,7 +7,6 @@ pin=$(cd "$(dirname "$0")" && pwd)/nxnative.commit
 [ -z "${NXNATIVE_COMMIT:-}" ] || git -C upstream checkout -q "$NXNATIVE_COMMIT"
 git -C upstream apply "$PWD"/patches/*.patch
 cp player/a64_interp.h upstream/dm/host/ && cp player/a64_interp.c upstream/dm/host/hle_jit_a64.c && cp player/hle_jit_interp.c upstream/dm/host/   # the nn::jit interpreter (patch 0009)
-[ ! -d "$PWD/profiles" ] || for d in "$PWD"/profiles/*/; do [ -d "$d" ] && cp -R "${d%/}" upstream/dm/games/; done   # profiles made on the phone for games upstream does not have
 # Each C# tool: keep the original (for --source-sha), make Main internal, give its embedded sources their own resource names (both tools live in one assembly)
 prep() {   # <Program.cs> <Main declaration line, as a sed pattern> <resource prefix>
     cp "$1" "${1%.cs}_cs.orig"
